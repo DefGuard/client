@@ -39,6 +39,7 @@ pub enum DeviceIdentityError {
     Database(#[from] sqlx::Error),
 }
 
+/// The SQLite row before its versioned protobuf blob is decoded and validated as a `DeviceIdentity`.
 struct StoredIdentity {
     instance_id: Id,
     core_device_id: Id,
