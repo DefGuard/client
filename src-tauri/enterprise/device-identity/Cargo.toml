@@ -27,6 +27,7 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tss-esapi = "7.7"
+x509-parser = "0.18"
 
 [lints]
 workspace = true
