@@ -52,6 +52,9 @@ jobs:
           cat "${RUNNER_TEMP}/probe.log"
           grep -q "generateAssertion: ok" "${RUNNER_TEMP}/probe.log"
 
-      - name: Show devicecheckd errors
+      - name: Classify failure
         if: failure()
-        run: /usr/bin/log show --last 3m --info --debug --style compact --predicate 'process == "devicecheckd" AND messageType == error'
+        run: |
+          /usr/bin/log show --last 3m --info --debug --predicate 'process == "devicecheckd"' > "${RUNNER_TEMP}/devicecheckd.log"
+          echo "key access failures: $(grep -c 'Failed to access key' "${RUNNER_TEMP}/devicecheckd.log")"
+          echo "network log lines: $(grep -c -E 'com\.apple\.(network|CFNetwork)' "${RUNNER_TEMP}/devicecheckd.log")"
