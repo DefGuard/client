@@ -1860,6 +1860,7 @@ pub async fn enrollment_create_device(
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
+    #[cfg(target_os = "linux")]
     let core_device_id = config.device.as_ref().and_then(|device| {
         if device.pubkey != pubkey {
             warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
@@ -1883,6 +1884,7 @@ pub async fn enrollment_create_device(
 
     // The SQLite transaction is committed before any TPM or remote attestation operation.
     // A failed attestation leaves the saved WireGuard configuration usable.
+    #[cfg(target_os = "linux")]
     if let Some(core_device_id) = core_device_id {
         defguard_client_device_attestation::attest_device(
             &session,
@@ -1898,6 +1900,11 @@ pub async fn enrollment_create_device(
             saved.instance.id
         );
     }
+    #[cfg(not(target_os = "linux"))]
+    debug!(
+        "Skipping attestation for local instance {}: unsupported platform",
+        saved.instance.id
+    );
     Ok(())
 }
 
