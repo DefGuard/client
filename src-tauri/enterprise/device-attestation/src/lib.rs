@@ -15,18 +15,15 @@ use defguard_client_proto::defguard::{
         AttestationChallengeSolution, AttestationIdentity, AttestationStatus, IdentityErrorCode,
     },
 };
-use serde::Serialize;
 use serde_json::json;
 use sqlx::SqlitePool;
 use tonic::{transport::Channel, Code, Status};
 
 use defguard_client_core::{
-    database::models::{
-        device_identity::DeviceIdentity, instance::Instance, wireguard_keys::WireguardKeys, Id,
-    },
-    enrollment::{enrollment_post, CreatedDevice, EnrollmentError, EnrollmentSession},
+    database::models::{device_identity::DeviceIdentity, instance::Instance, Id},
+    enrollment::{enrollment_post, EnrollmentError, EnrollmentSession},
 };
-use log::{debug, warn};
+use log::{debug, info, warn};
 
 #[cfg(test)]
 mod tests;
@@ -36,25 +33,12 @@ mod integration_tests;
 
 const DAEMON_OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The attestation result reported to the UI without exposing key material or evidence.
-#[derive(Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+/// The outcome of a best-effort enrollment attestation.
+#[derive(Debug, PartialEq, Eq)]
 pub enum AttestationOutcome {
     Attested,
     Skipped,
     Failed,
-}
-
-fn registration_matches(
-    registration: &CreatedDevice,
-    instance: &Instance<Id>,
-    keys: &WireguardKeys<Id>,
-) -> bool {
-    registration.core_device_id > 0
-        && registration.instance_uuid == instance.uuid
-        && registration.username == instance.username
-        && keys.instance_id == instance.id
-        && registration.wireguard_pubkey == keys.pubkey
 }
 
 #[derive(Debug)]
@@ -68,20 +52,36 @@ enum Failure {
 }
 
 /// Attempts attestation for a newly registered device without rolling back enrollment.
+/// Pass the Core device ID from CreateDevice and the local instance ID from the
+/// configuration saved from that same response.
 pub async fn attest_device(
     session: &EnrollmentSession,
     pool: &SqlitePool,
     instance_id: Id,
+    core_device_id: Id,
     daemon: DesktopDaemonServiceClient<Channel>,
 ) -> AttestationOutcome {
+    debug!("Attesting device {core_device_id} for local instance {instance_id}");
     if !cfg!(target_os = "linux") {
+        debug!("Attestation skipped for device {core_device_id}, local instance {instance_id}: unsupported platform");
         return AttestationOutcome::Skipped;
     }
-    match attest(session, pool, instance_id, daemon).await {
-        Ok(outcome) => outcome,
+    match attest(session, pool, instance_id, core_device_id, daemon).await {
+        Ok(outcome) => {
+            match outcome {
+                AttestationOutcome::Attested => {
+                    info!("Attested device {core_device_id} for local instance {instance_id}");
+                }
+                AttestationOutcome::Skipped => {
+                    debug!("Attestation skipped for device {core_device_id}, local instance {instance_id}");
+                }
+                AttestationOutcome::Failed => {}
+            }
+            outcome
+        }
         Err(stage) => {
             // Log only the failing stage because upstream errors can contain submitted evidence.
-            warn!("Device attestation did not complete at stage {stage:?}");
+            warn!("Attestation for device {core_device_id}, local instance {instance_id}, failed at stage {stage:?}");
             AttestationOutcome::Failed
         }
     }
@@ -91,23 +91,17 @@ async fn attest(
     session: &EnrollmentSession,
     pool: &SqlitePool,
     instance_id: Id,
+    core_device_id: Id,
     mut daemon: DesktopDaemonServiceClient<Channel>,
 ) -> Result<AttestationOutcome, Failure> {
-    // Bind the request to the registration in this session before using the daemon.
-    // The local instance ID alone does not identify the device registered with Core.
-    let registration = session
-        .created_device()
-        .map_err(|_| Failure::Registration)?
-        .ok_or(Failure::Registration)?;
-    let instance = Instance::find_by_id(pool, instance_id)
-        .await
-        .map_err(|_| Failure::Database)?
-        .ok_or(Failure::Registration)?;
-    let keys = WireguardKeys::find_by_instance_id(pool, instance_id)
-        .await
-        .map_err(|_| Failure::Database)?
-        .ok_or(Failure::Registration)?;
-    if !registration_matches(&registration, &instance, &keys) {
+    // The caller pairs these IDs within one registration. Require the local save
+    // to exist before creating TPM material or starting a remote challenge.
+    if core_device_id <= 0
+        || Instance::find_by_id(pool, instance_id)
+            .await
+            .map_err(|_| Failure::Database)?
+            .is_none()
+    {
         return Err(Failure::Registration);
     }
 
@@ -117,7 +111,7 @@ async fn attest(
         .await
         .map_err(|_| Failure::Database)?
     {
-        if existing.core_device_id != registration.core_device_id {
+        if existing.core_device_id != core_device_id {
             return Err(Failure::Registration);
         }
         return Ok(AttestationOutcome::Skipped);
@@ -149,7 +143,7 @@ async fn attest(
     }
     let mut identity = DeviceIdentity::new(
         instance_id,
-        registration.core_device_id,
+        core_device_id,
         created.identity.ok_or(Failure::DaemonResponse)?,
     )
     .map_err(|_| Failure::DaemonResponse)?;
@@ -159,7 +153,7 @@ async fn attest(
 
     // Send only the public enrollment metadata to Start. The daemon receives the
     // local key blobs and the exact challenge returned by Core.
-    let challenge = start(session, registration.core_device_id, public)
+    let challenge = start(session, core_device_id, public)
         .await
         .map_err(|_| Failure::Start)?;
     if challenge.session_id.is_empty() {
@@ -183,7 +177,7 @@ async fn attest(
         &solution.result,
         Some(attestation_challenge_solution::Result::Tpm(_))
     );
-    let response = finish(session, registration.core_device_id, solution)
+    let response = finish(session, core_device_id, solution)
         .await
         .map_err(|_| Failure::Finish)?;
 

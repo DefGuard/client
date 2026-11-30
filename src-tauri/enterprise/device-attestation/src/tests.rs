@@ -1,5 +1,5 @@
 use defguard_client_proto::defguard::{
-    client_types::{EnrollmentStartResponse, InstanceInfo},
+    client_types::EnrollmentStartResponse,
     device_identity::v2::{
         attestation_challenge, CredentialChallenge, IdentityState, TpmAttestationIdentity,
         TpmAttestationResponse,
@@ -12,7 +12,6 @@ use wiremock::{
 
 use super::*;
 use defguard_client_core::{
-    database::models::NoId,
     enrollment::enrollment_start,
     version::{CLIENT_PLATFORM_HEADER, CLIENT_VERSION_HEADER, PKG_VERSION},
 };
@@ -236,40 +235,4 @@ fn test_only_verified_core_state_with_local_evidence_can_be_acknowledged() {
     response.identity_state.as_mut().unwrap().error =
         Some(IdentityErrorCode::BackendFailure.into());
     assert!(verified_identity_id(&response, true).is_err());
-}
-
-#[test]
-fn test_registration_matches_only_the_same_instance_user_and_wireguard_keys() {
-    let registration = CreatedDevice {
-        core_device_id: 42,
-        instance_uuid: "core-uuid".into(),
-        username: "alice".into(),
-        wireguard_pubkey: "wg-public".into(),
-    };
-    let local = Instance::<NoId>::from(InstanceInfo {
-        id: "core-uuid".into(),
-        username: "alice".into(),
-        ..Default::default()
-    });
-    let mut value = serde_json::to_value(local).unwrap();
-    value["id"] = json!(7);
-    let mut local: Instance<Id> = serde_json::from_value(value).unwrap();
-    let mut keys = WireguardKeys {
-        id: 1,
-        instance_id: 7,
-        pubkey: "wg-public".into(),
-        prvkey: "unused".into(),
-    };
-    assert!(registration_matches(&registration, &local, &keys));
-    local.uuid = "another-core".into();
-    assert!(!registration_matches(&registration, &local, &keys));
-    local.uuid = "core-uuid".into();
-    local.username = "bob".into();
-    assert!(!registration_matches(&registration, &local, &keys));
-    local.username = "alice".into();
-    keys.pubkey = "another-key".into();
-    assert!(!registration_matches(&registration, &local, &keys));
-    keys.pubkey = "wg-public".into();
-    keys.instance_id = 8;
-    assert!(!registration_matches(&registration, &local, &keys));
 }

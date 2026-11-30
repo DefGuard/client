@@ -129,6 +129,7 @@ pub(super) struct Registration {
     pub proxy: MockServer,
     pub session: EnrollmentSession,
     pub instance: Instance<Id>,
+    pub core_device_id: Id,
 }
 
 impl Registration {
@@ -197,19 +198,17 @@ impl Registration {
             .save(&mut *transaction)
             .await
             .unwrap();
-        WireguardKeys::new(
-            instance.id,
-            config.device.unwrap().pubkey,
-            "wireguard-private".into(),
-        )
-        .save(&mut *transaction)
-        .await
-        .unwrap();
+        let device = config.device.unwrap();
+        WireguardKeys::new(instance.id, device.pubkey, "wireguard-private".into())
+            .save(&mut *transaction)
+            .await
+            .unwrap();
         transaction.commit().await.unwrap();
         Self {
             proxy,
             session,
             instance,
+            core_device_id: device.id,
         }
     }
 

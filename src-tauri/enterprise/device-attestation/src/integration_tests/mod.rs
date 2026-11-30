@@ -32,6 +32,7 @@ async fn test_full_attestation_for_new_and_already_enrolled_users(pool: SqlitePo
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -68,6 +69,7 @@ async fn test_unavailable_or_old_daemon_does_not_start_attestation(pool: SqliteP
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -98,6 +100,7 @@ async fn test_failed_material_persistence_prevents_start_and_preserves_device_co
             &registration.session,
             &pool,
             registration.instance.id,
+            registration.core_device_id,
             daemon.client.clone()
         )
         .await,
@@ -127,6 +130,7 @@ async fn test_core_start_denial_retains_keys_without_invoking_the_tpm_solver(poo
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -186,6 +190,7 @@ async fn test_backend_and_ipc_errors_after_start_are_reported_without_losing_key
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -227,6 +232,7 @@ async fn test_failed_or_lost_finish_does_not_discard_or_automatically_replace_ke
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -243,6 +249,7 @@ async fn test_failed_or_lost_finish_does_not_discard_or_automatically_replace_ke
                 &registration.session,
                 &pool,
                 registration.instance.id,
+                registration.core_device_id,
                 daemon.client.clone()
             )
             .await,
@@ -270,6 +277,7 @@ async fn test_successful_identity_is_not_recreated_or_reattested(pool: SqlitePoo
             &registration.session,
             &pool,
             registration.instance.id,
+            registration.core_device_id,
             daemon.client.clone()
         )
         .await,
@@ -284,6 +292,7 @@ async fn test_successful_identity_is_not_recreated_or_reattested(pool: SqlitePoo
             &registration.session,
             &pool,
             registration.instance.id,
+            registration.core_device_id,
             daemon.client.clone()
         )
         .await,
@@ -300,45 +309,22 @@ async fn test_successful_identity_is_not_recreated_or_reattested(pool: SqlitePoo
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn test_registration_binding_rejects_another_instance_before_ipc(pool: SqlitePool) {
-    let first = Registration::new(&pool, "core-one", true).await;
-    let second = Registration::new(&pool, "core-two", true).await;
-    let first_daemon = Daemon::new(&pool, first.instance.id, 1, Ok(()), Ok(solution())).await;
-    let second_daemon = Daemon::new(&pool, second.instance.id, 2, Ok(()), Ok(solution())).await;
+async fn test_attestation_requires_a_saved_instance_before_ipc(pool: SqlitePool) {
+    let registration = Registration::new(&pool, "core-one", true).await;
+    let daemon = Daemon::new(&pool, registration.instance.id, 1, Ok(()), Ok(solution())).await;
     assert_eq!(
         attest_device(
-            &first.session,
+            &registration.session,
             &pool,
-            second.instance.id,
-            first_daemon.client.clone()
+            -1,
+            registration.core_device_id,
+            daemon.client.clone()
         )
         .await,
         AttestationOutcome::Failed
     );
-    assert_eq!(first_daemon.counts(), (0, 0));
-    first.assert_no_attestation().await;
-    second.assert_no_attestation().await;
-    for (registration, daemon, seed) in [(&first, &first_daemon, 1), (&second, &second_daemon, 2)] {
-        registration
-            .expect_attestation(start_response(), solution(), verified())
-            .await;
-        assert_eq!(
-            attest_device(
-                &registration.session,
-                &pool,
-                registration.instance.id,
-                daemon.client.clone()
-            )
-            .await,
-            AttestationOutcome::Attested
-        );
-        let saved = DeviceIdentity::find_by_instance_id(&pool, registration.instance.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(saved.core_device_id, 701);
-        assert!(saved.material == material(seed));
-    }
+    assert_eq!(daemon.counts(), (0, 0));
+    registration.assert_no_attestation().await;
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -361,6 +347,7 @@ async fn test_corrupt_identity_is_not_silently_regenerated(pool: SqlitePool) {
             &registration.session,
             &pool,
             registration.instance.id,
+            registration.core_device_id,
             daemon.client.clone()
         )
         .await,
@@ -385,6 +372,7 @@ async fn test_failed_acknowledgement_write_retains_material_after_core_success(p
             &registration.session,
             &pool,
             registration.instance.id,
+            registration.core_device_id,
             daemon.client.clone()
         )
         .await,

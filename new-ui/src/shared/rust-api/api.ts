@@ -9,7 +9,6 @@ import type {
   Connection,
   ConnectionArgs,
   CreateDeviceResponse,
-  EnrollmentAttestationOutcomeValue,
   EnrollmentStartResult,
   InitiateConfigureFactorScreenArgs,
   InstanceInfo,
@@ -186,14 +185,9 @@ const enrollmentCreateDevice = (
   sessionId: string,
   name: string,
   pubkey: string,
-): Promise<CreateDeviceResponse> =>
-  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey });
-
-const enrollmentAttestDevice = (
-  sessionId: string,
-  instanceId: number,
-): Promise<EnrollmentAttestationOutcomeValue> =>
-  invoke(TauriCommand.EnrollmentAttestDevice, { sessionId, instanceId });
+  privateKey: string,
+): Promise<void> =>
+  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey, privateKey });
 
 const enrollmentActivateUser = (
   sessionId: string,
@@ -414,7 +408,6 @@ export const api = {
   // Enrollment
   enrollmentStart,
   enrollmentCreateDevice,
-  enrollmentAttestDevice,
   enrollmentActivateUser,
   enrollmentRegisterMfaStart,
   enrollmentRegisterMfaFinish,

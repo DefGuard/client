@@ -7,7 +7,6 @@ import type {
   CreateDeviceResponse,
   EnrollmentErrorKind,
   InstanceInfo,
-  SaveDeviceConfigResponse,
   UpdateInstanceRequest,
   UpdateInstanceResult,
 } from './types';
@@ -18,11 +17,6 @@ const updateInstanceRecord = (args: {
   instanceId: number;
   response: CreateDeviceResponse;
 }): Promise<void> => invoke(TauriCommand.UpdateInstance, args);
-const saveDeviceConfig = (args: {
-  privateKey: string;
-  response: CreateDeviceResponse;
-}): Promise<SaveDeviceConfigResponse> => invoke(TauriCommand.SaveDeviceConfig, args);
-
 /** Extract the raw Rust error string from a Tauri command rejection. */
 const rustErrorMessage = (err: unknown): string =>
   typeof err === 'object' && err !== null && 'message' in err
@@ -72,14 +66,7 @@ export const enrollmentCreateDevice = async (
 ): Promise<{ error?: string }> => {
   try {
     const { publicKey, privateKey } = generateWGKeys();
-    const deviceResponse = await api.enrollmentCreateDevice(sessionId, name, publicKey);
-    const saved = await saveDeviceConfig({
-      privateKey,
-      response: deviceResponse,
-    });
-    // Attest the persisted instance before enrollment advances. A failed attempt
-    // must leave the WireGuard registration usable.
-    await api.enrollmentAttestDevice(sessionId, saved.instance.id).catch(() => {});
+    await api.enrollmentCreateDevice(sessionId, name, publicKey, privateKey);
     return {};
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
