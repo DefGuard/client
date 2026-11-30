@@ -1,0 +1,43 @@
+name: App Attest probe
+on:
+  push:
+    branches:
+      - macos-attestation
+    paths:
+      - "swift/app-attest-probe/**"
+      - ".github/workflows/app-attest-probe.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on:
+      - self-hosted
+      - macOS
+      - native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Unlock keychain
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.BUILD_KEYCHAIN_PASSWORD }}
+        run: |
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" build.keychain
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" build.keychain > /dev/null
+
+      - name: Build probe
+        env:
+          PROFILE: /Users/admin/Library/Developer/Xcode/UserData/Provisioning Profiles/fbbc4fe8-8738-432c-a647-484dee3f95bb.provisionprofile
+        run: |
+          swift/app-attest-probe/build.sh
+          ditto -c -k --keepParent swift/app-attest-probe/build/AppAttestProbe.app AppAttestProbe.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-attest-probe
+          path: AppAttestProbe.zip
+          if-no-files-found: error
+          retention-days: 1
