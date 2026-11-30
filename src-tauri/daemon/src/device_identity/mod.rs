@@ -1,3 +1,10 @@
+//! Coordinates device identity RPCs in the daemon.
+//!
+//! The Linux TPM has limited slots for sessions and loaded objects. Identity creation
+//! and attestation share a lock so concurrent RPCs do not compete for those slots.
+//! Cancelling an RPC does not stop TPM work that is already running, so the task
+//! performing the operation owns the lock until that work finishes.
+
 use defguard_client_proto::defguard::{
     client::v1::{AttestDeviceIdentityRequest, CreateDeviceIdentityResponse},
     device_identity::v2::AttestationChallengeSolution,
