@@ -41,3 +41,17 @@ jobs:
           path: AppAttestProbe.zip
           if-no-files-found: error
           retention-days: 1
+
+      - name: Run probe
+        timeout-minutes: 5
+        run: |
+          sw_vers -productVersion
+          launchctl managername
+          system_profiler SPiBridgeDataType | grep -E "Secure Boot|Kernel Extensions" || echo "no boot policy info"
+          open -W -n --stdout "${RUNNER_TEMP}/probe.log" --stderr "${RUNNER_TEMP}/probe.log" swift/app-attest-probe/build/AppAttestProbe.app
+          cat "${RUNNER_TEMP}/probe.log"
+          grep -q "generateAssertion: ok" "${RUNNER_TEMP}/probe.log"
+
+      - name: Show devicecheckd errors
+        if: failure()
+        run: /usr/bin/log show --last 3m --info --debug --style compact --predicate 'process == "devicecheckd" AND messageType == error'

@@ -10,9 +10,8 @@ do {
     print("generateKey: ok")
 
     let hash = Data(SHA256.hash(data: Data("probe".utf8)))
-    let attestation = try await service.attestKey(keyId, clientDataHash: hash)
+    _ = try await service.attestKey(keyId, clientDataHash: hash)
     print("attestKey: ok")
-    print(attestation.base64EncodedString())
 
     _ = try await service.generateAssertion(keyId, clientDataHash: hash)
     print("generateAssertion: ok")
