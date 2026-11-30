@@ -44,7 +44,9 @@ pub enum AttestationOutcome {
 #[derive(Debug)]
 enum Failure {
     Registration,
-    Database,
+    ReadLocalState,
+    SaveIdentityMaterial,
+    RecordVerifiedIdentity,
     DaemonResponse,
     Start,
     Finish,
@@ -99,7 +101,7 @@ async fn attest(
     if core_device_id <= 0
         || Instance::find_by_id(pool, instance_id)
             .await
-            .map_err(|_| Failure::Database)?
+            .map_err(|_| Failure::ReadLocalState)?
             .is_none()
     {
         return Err(Failure::Registration);
@@ -109,30 +111,34 @@ async fn attest(
     // have succeeded without the client receiving or saving its acknowledgement.
     if let Some(existing) = DeviceIdentity::find_by_instance_id(pool, instance_id)
         .await
-        .map_err(|_| Failure::Database)?
+        .map_err(|_| Failure::ReadLocalState)?
     {
         if existing.core_device_id != core_device_id {
             return Err(Failure::Registration);
         }
+        debug!("Local instance {instance_id} already has TPM identity material for device {core_device_id}");
         return Ok(AttestationOutcome::Skipped);
     }
 
     // An unavailable or older daemon can prevent key creation. Skip before opening
     // a challenge on Core so enrollment can still complete.
-    let created =
-        match tokio::time::timeout(DAEMON_OPERATION_TIMEOUT, daemon.create_device_identity(()))
-            .await
-        {
-            Ok(Ok(response)) => response.into_inner(),
-            Ok(Err(status)) => {
-                debug!("Device identity preparation skipped: {:?}", status.code());
-                return Ok(AttestationOutcome::Skipped);
-            }
-            Err(_) => {
-                debug!("Device identity preparation timed out");
-                return Ok(AttestationOutcome::Skipped);
-            }
-        };
+    debug!("Preparing TPM identity for device {core_device_id}, local instance {instance_id}");
+    let created = match tokio::time::timeout(
+        DAEMON_OPERATION_TIMEOUT,
+        daemon.create_device_identity(()),
+    )
+    .await
+    {
+        Ok(Ok(response)) => response.into_inner(),
+        Ok(Err(status)) => {
+            debug!("TPM identity preparation skipped for device {core_device_id}, local instance {instance_id}: {:?}", status.code());
+            return Ok(AttestationOutcome::Skipped);
+        }
+        Err(_) => {
+            debug!("TPM identity preparation timed out for device {core_device_id}, local instance {instance_id}");
+            return Ok(AttestationOutcome::Skipped);
+        }
+    };
     let public = created
         .attestation_identity
         .ok_or(Failure::DaemonResponse)?;
@@ -149,16 +155,25 @@ async fn attest(
     .map_err(|_| Failure::DaemonResponse)?;
     // Persist the caller-owned blobs before Start. If Core later accepts Finish,
     // the registered key must remain usable even if the response is lost.
-    identity.save(pool).await.map_err(|_| Failure::Database)?;
+    debug!(
+        "Saving TPM identity material for device {core_device_id}, local instance {instance_id}"
+    );
+    identity
+        .save(pool)
+        .await
+        .map_err(|_| Failure::SaveIdentityMaterial)?;
+    info!("Saved TPM identity material for device {core_device_id}, local instance {instance_id}");
 
     // Send only the public enrollment metadata to Start. The daemon receives the
     // local key blobs and the exact challenge returned by Core.
+    debug!("Requesting attestation challenge for device {core_device_id}, local instance {instance_id}");
     let challenge = start(session, core_device_id, public)
         .await
         .map_err(|_| Failure::Start)?;
     if challenge.session_id.is_empty() {
         return Err(Failure::Start);
     }
+    debug!("Asking daemon to solve attestation challenge for device {core_device_id}, local instance {instance_id}");
     let challenge_id = challenge.session_id.clone();
     let response = tokio::time::timeout(
         DAEMON_OPERATION_TIMEOUT,
@@ -177,17 +192,30 @@ async fn attest(
         &solution.result,
         Some(attestation_challenge_solution::Result::Tpm(_))
     );
+    if let Some(attestation_challenge_solution::Result::Error(code)) = &solution.result {
+        let code = IdentityErrorCode::try_from(*code).ok();
+        debug!("Daemon did not produce attestation evidence for device {core_device_id}, local instance {instance_id}: code={code:?}");
+    }
+    debug!("Submitting attestation result for device {core_device_id}, local instance {instance_id}: evidence available={evidence_available}");
     let response = finish(session, core_device_id, solution)
         .await
         .map_err(|_| Failure::Finish)?;
 
     // An HTTP success alone cannot acknowledge a key. Require TPM evidence and
     // an explicit Attested result before recording the Core identity ID.
-    let identity_id = verified_identity_id(&response, evidence_available)?;
+    let identity_id = verified_identity_id(&response, evidence_available).inspect_err(|_| {
+        if let Some(state) = &response.identity_state {
+            let status = AttestationStatus::try_from(state.attestation_status).ok();
+            let code = state.error.and_then(|code| IdentityErrorCode::try_from(code).ok());
+            debug!("Core did not confirm attestation for device {core_device_id}, local instance {instance_id}: status={status:?}, error={code:?}");
+        } else {
+            debug!("Core returned no attestation state for device {core_device_id}, local instance {instance_id}");
+        }
+    })?;
     identity
         .record_identity_id(pool, identity_id)
         .await
-        .map_err(|_| Failure::Database)?;
+        .map_err(|_| Failure::RecordVerifiedIdentity)?;
     Ok(AttestationOutcome::Attested)
 }
 

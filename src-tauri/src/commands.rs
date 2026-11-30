@@ -681,7 +681,7 @@ async fn persist_device_config(
 
     clear_provisioning_after_instance_save(&handle, &instance.uuid);
 
-    info!("New instance {instance} created.");
+    info!("Saved WireGuard configuration for local instance {instance}");
 
     if Instance::tunnels_disabled(&*DB_POOL).await? {
         disconnect_all_tunnels(&handle).await?;
@@ -1831,19 +1831,47 @@ pub async fn enrollment_create_device(
     let session = get_enrollment_session(&state, &session_id).inspect_err(|_| {
         warn!("Cannot enroll device \"{name}\": enrollment session unavailable");
     })?;
-    let config =
-        enrollment::enrollment_create_device(session.clone(), name.clone(), pubkey.clone())
-            .await
-            .inspect_err(|_| warn!("Registration request failed for device \"{name}\""))
-            .map_err(err_to_json)?;
+    let config = enrollment::enrollment_create_device(
+        session.clone(),
+        name.clone(),
+        pubkey.clone(),
+    )
+    .await
+    .inspect_err(|err| match err {
+        enrollment::EnrollmentError::TokenExpired => {
+            warn!(
+                "Registration rejected for device \"{name}\": enrollment token invalid or expired"
+            );
+        }
+        enrollment::EnrollmentError::ProxyError { status, .. } if (400..500).contains(status) => {
+            warn!("Registration rejected for device \"{name}\": proxy HTTP {status}");
+        }
+        enrollment::EnrollmentError::ProxyError { status, .. } => {
+            error!("Registration failed for device \"{name}\": proxy HTTP {status}");
+        }
+        enrollment::EnrollmentError::NetworkError { .. } => {
+            error!("Registration failed for device \"{name}\": network error");
+        }
+        _ => error!(
+            "Registration failed for device \"{name}\": invalid enrollment request or response"
+        ),
+    })
+    .map_err(err_to_json)?;
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
-    let core_device_id = config
-        .device
-        .as_ref()
-        .filter(|device| device.id > 0 && device.pubkey == pubkey)
-        .map(|device| device.id);
+    let core_device_id = config.device.as_ref().and_then(|device| {
+        if device.pubkey != pubkey {
+            warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
+            None
+        } else if device.id > 0 {
+            Some(device.id)
+        } else {
+            None
+        }
+    });
+    info!("Core accepted registration for device \"{name}\"");
+    debug!("Saving local configuration for device \"{name}\"");
     let saved = persist_device_config(private_key, config, handle)
         .await
         .inspect_err(|_| error!("Could not complete configuration save for device \"{name}\""))
