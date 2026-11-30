@@ -1831,32 +1831,31 @@ pub async fn enrollment_create_device(
     let session = get_enrollment_session(&state, &session_id).inspect_err(|_| {
         warn!("Cannot enroll device \"{name}\": enrollment session unavailable");
     })?;
-    let config = enrollment::enrollment_create_device(
-        session.clone(),
-        name.clone(),
-        pubkey.clone(),
-    )
-    .await
-    .inspect_err(|err| match err {
-        enrollment::EnrollmentError::TokenExpired => {
-            warn!(
+    let config =
+        enrollment::enrollment_create_device(session.clone(), name.clone(), pubkey.clone())
+            .await
+            .inspect_err(|err| match err {
+                enrollment::EnrollmentError::TokenExpired => {
+                    warn!(
                 "Registration rejected for device \"{name}\": enrollment token invalid or expired"
             );
-        }
-        enrollment::EnrollmentError::ProxyError { status, .. } if (400..500).contains(status) => {
-            warn!("Registration rejected for device \"{name}\": proxy HTTP {status}");
-        }
-        enrollment::EnrollmentError::ProxyError { status, .. } => {
-            error!("Registration failed for device \"{name}\": proxy HTTP {status}");
-        }
-        enrollment::EnrollmentError::NetworkError { .. } => {
-            error!("Registration failed for device \"{name}\": network error");
-        }
-        _ => error!(
+                }
+                enrollment::EnrollmentError::ProxyError { status, .. }
+                    if (400..500).contains(status) =>
+                {
+                    warn!("Registration rejected for device \"{name}\": proxy HTTP {status}");
+                }
+                enrollment::EnrollmentError::ProxyError { status, .. } => {
+                    error!("Registration failed for device \"{name}\": proxy HTTP {status}");
+                }
+                enrollment::EnrollmentError::NetworkError { .. } => {
+                    error!("Registration failed for device \"{name}\": network error");
+                }
+                _ => error!(
             "Registration failed for device \"{name}\": invalid enrollment request or response"
         ),
-    })
-    .map_err(err_to_json)?;
+            })
+            .map_err(err_to_json)?;
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
