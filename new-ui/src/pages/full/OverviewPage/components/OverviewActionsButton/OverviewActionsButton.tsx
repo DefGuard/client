@@ -166,7 +166,8 @@ export const OverviewActionsButton = ({ selection, instance }: Props) => {
     const canVerify =
       isInstance &&
       !!instance?.device_verification_available &&
-      instance.device_status !== DeviceStatus.Blocked;
+      instance.device_status !== DeviceStatus.Blocked &&
+      instance.device_status !== DeviceStatus.Verified;
     const config: MenuItemsGroup[] = [
       {
         items: [
