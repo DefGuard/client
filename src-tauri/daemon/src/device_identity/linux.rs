@@ -1,4 +1,7 @@
 //! Converts daemon IPC messages to and from the Linux TPM backend.
+//!
+//! The caller persists the reloadable identity material and sends it back for each
+//! attestation. The daemon keeps no identity store.
 
 use defguard_client_device_identity as backend;
 use defguard_client_proto::defguard::{client::v1 as ipc, device_identity::v2 as proto};
@@ -7,7 +10,9 @@ use tonic::Status;
 #[cfg(test)]
 mod tests;
 
+/// The inputs for a TPM operation after checking the required IPC fields.
 pub(super) struct PreparedAttestation {
+    /// Core's challenge ID. The daemon echoes it without passing it to the TPM.
     session_id: String,
     identity: backend::Identity,
     request: backend::AttestationRequest,
@@ -79,6 +84,8 @@ fn decode_key(key: ipc::TpmKeyBlobs) -> Result<backend::TpmKeyBlobs, Status> {
     })
 }
 
+/// Checks that the caller supplied the fields needed to reload the keys.
+/// The backend interprets the TPM encodings and reloads the objects.
 fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Identity, Status> {
     let Some(ipc::device_identity_material::Backend::Tpm(identity)) = identity.backend else {
         return Err(Status::invalid_argument("Missing TPM identity material"));
@@ -92,6 +99,8 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
     let identity_key = identity
         .identity_key
         .ok_or_else(|| Status::invalid_argument("Missing identity key blobs"))?;
+    // Templates recreate the EK and the parent of the wrapped key blobs. The EK
+    // certificate chain can be empty because it is not needed to reload the keys.
     Ok(backend::Identity::Tpm(backend::TpmIdentity {
         ek: backend::TpmEndorsementKey {
             template: require_bytes(ek.template, "EK template")?,
@@ -126,6 +135,8 @@ pub(super) fn prepare(
             "A TPM identity requires a TPM credential challenge",
         ));
     };
+    // Credential activation uses these two opaque blobs. Certify uses the
+    // context bytes above to bind its signed evidence to the enrollment attempt.
     let credential = backend::CredentialChallenge {
         credential_blob: require_bytes(credential.credential_blob, "credential blob")?,
         encrypted_secret: require_bytes(credential.encrypted_secret, "encrypted secret")?,
@@ -193,6 +204,7 @@ fn encode_attestation(
     ))
 }
 
+/// Reports key creation failures as RPC statuses because Core has not yet issued a challenge.
 fn creation_error(error: backend::DeviceIdentityError) -> Status {
     use backend::DeviceIdentityError;
     let message = error.to_string();

@@ -139,6 +139,12 @@ impl DeviceIdentity {
         Ok(())
     }
 
+    /// Checks that the local instance and Core device IDs are positive and that the
+    /// optional Core identity ID is nonempty when present.
+    ///
+    /// Requires TPM material with nonempty EK and SRK templates, an EK public area,
+    /// and public and private blobs for the AK and identity key. The EK certificate
+    /// chain may be empty. The TPM backend checks whether the material can be loaded.
     fn validate(&self) -> Result<(), DeviceIdentityError> {
         if self.instance_id <= 0 || self.core_device_id <= 0 {
             return Err(DeviceIdentityError::InvalidState(
