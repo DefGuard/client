@@ -50,6 +50,7 @@ commands.allow = [
   "delete_tunnel",
   "get_latest_app_version",
   "start_update",
+  "can_install_update",
   "get_client_build_version",
   "start_global_logwatcher",
   "stop_global_logwatcher",

@@ -2,7 +2,6 @@ import './style.scss';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { error as logError } from '@tauri-apps/plugin-log';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { platform } from '@tauri-apps/plugin-os';
 import Markdown from 'react-markdown';
 import { Button } from '../../../shared/components/Button/Button';
 import { ButtonVariant } from '../../../shared/components/Button/types';
@@ -13,25 +12,29 @@ import { useUpdateAvailable } from '../../../shared/hooks/useUpdateAvailable';
 import { FullPage } from '../../../shared/layouts/FullPage/FullPage';
 import { Snackbar } from '../../../shared/providers/snackbar/snackbar';
 import { api } from '../../../shared/rust-api/api';
-import { getLatestAppVersionQueryOptions } from '../../../shared/rust-api/query';
+import {
+  getCanInstallUpdateQueryOptions,
+  getLatestAppVersionQueryOptions,
+} from '../../../shared/rust-api/query';
 import type { NewAppVersionInfo } from '../../../shared/rust-api/types';
 import { ThemeSpacing } from '../../../shared/types';
 import { isPresent } from '../../../shared/utils/isPresent';
 import upToDateBannerSrc from './assets/banner_up_to_date.png';
 import updateAvailableBannerSrc from './assets/banner_update_available.png';
 
-// The Windows service installs updates itself; elsewhere the user installs them manually.
-const canInstallInPlace = platform() === 'windows';
-
 const UpdateAvailable = ({ info }: { info: NewAppVersionInfo }) => {
+  const { data: canInstallInPlace = false } = useQuery(getCanInstallUpdateQueryOptions);
   const {
     mutate: startUpdate,
+    data: installingVersion,
     isPending,
-    isSuccess,
   } = useMutation({
     mutationFn: api.startUpdate,
     onSuccess: (version) => {
-      Snackbar.default(`Installing version ${version}. The app will restart shortly.`);
+      // Without a version, Sparkle's own window takes over.
+      if (version) {
+        Snackbar.default(`Installing version ${version}. The app will restart shortly.`);
+      }
     },
     onError: (e) => {
       void logError(`Starting update failed: ${e}`);
@@ -49,7 +52,7 @@ const UpdateAvailable = ({ info }: { info: NewAppVersionInfo }) => {
         <Button
           text={`Update to ${info.version} version now`}
           {...(canInstallInPlace
-            ? { loading: isPending || isSuccess, onClick: () => startUpdate() }
+            ? { loading: isPending || !!installingVersion, onClick: () => startUpdate() }
             : {
                 iconRight: IconKind.OpenInNewWindow,
                 onClick: () => openUrl(info.update_url),

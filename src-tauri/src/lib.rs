@@ -15,6 +15,8 @@ pub mod periodic;
 pub mod provisioning;
 pub mod session_state;
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+pub mod sparkle;
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
 pub mod system_extension;
 pub mod tray;
 pub mod utils;

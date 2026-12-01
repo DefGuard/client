@@ -1586,11 +1586,29 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     }
 }
 
-/// Asks the service to install the latest release, then quits so the installer can replace the app.
+/// Whether `start_update` can install updates in place in this build.
+#[tauri::command]
+pub fn can_install_update() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+    {
+        crate::sparkle::available()
+    }
+    #[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
+    {
+        false
+    }
+}
+
+/// Installs the latest release in place.
 ///
-/// The service relaunches the app once the update is done.
+/// On Windows the service installs it and relaunches the app, so this returns the version being
+/// installed and quits. On macOS Sparkle shows its own update window, so this returns `None`.
 #[tauri::command(async)]
-pub async fn start_update(handle: AppHandle) -> Result<String, Error> {
+pub async fn start_update(handle: AppHandle) -> Result<Option<String>, Error> {
     #[cfg(windows)]
     {
         let version = DAEMON_CLIENT
@@ -1609,13 +1627,27 @@ pub async fn start_update(handle: AppHandle) -> Result<String, Error> {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             handle.exit(0);
         });
-        Ok(version)
+        Ok(Some(version))
     }
-    #[cfg(not(windows))]
+    #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        handle
+            .run_on_main_thread(move || {
+                let mtm = objc2::MainThreadMarker::new().expect("not on the main thread");
+                let _ = tx.send(crate::sparkle::check_for_updates(mtm));
+            })
+            .map_err(|err| Error::CommandError(err.to_string()))?;
+        rx.await
+            .map_err(|err| Error::CommandError(err.to_string()))?
+            .map_err(|err| Error::CommandError(err.into()))?;
+        Ok(None)
+    }
+    #[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
     {
         let _ = handle;
         Err(Error::CommandError(
-            "Automatic updates are only supported on Windows".into(),
+            "Automatic updates are not supported in this build".into(),
         ))
     }
 }
@@ -1731,7 +1763,7 @@ pub async fn all_active_connections() -> Result<Vec<ActiveConnectionSummary>, Er
             connection_type: conn.connection_type,
         });
     }
-    debug!("Returning {} active connections.", result.len());
+    debug!("Returning {} active connections", result.len());
     Ok(result)
 }
 

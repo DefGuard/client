@@ -104,6 +104,13 @@ export const getLatestAppVersionQueryOptions = queryOptions({
   queryFn: () => api.getLatestAppVersion(),
 });
 
+// Fixed for the build, so fetch once.
+export const getCanInstallUpdateQueryOptions = queryOptions({
+  queryKey: ['can-install-update'] as const,
+  queryFn: () => api.canInstallUpdate(),
+  staleTime: Infinity,
+});
+
 export const getProvisioningConfigQueryOptions = queryOptions({
   queryKey: ['provisioning-config'] as const,
   queryFn: () => api.getProvisioningConfig(),
