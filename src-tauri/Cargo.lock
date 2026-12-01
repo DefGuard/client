@@ -1795,6 +1795,7 @@ dependencies = [
  "cfb-mode",
  "ciborium",
  "hmac 0.12.1",
+ "objc2",
  "objc2-device-check",
  "objc2-foundation",
  "p256",
