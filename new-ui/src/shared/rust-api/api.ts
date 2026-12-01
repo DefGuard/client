@@ -185,8 +185,9 @@ const enrollmentCreateDevice = (
   sessionId: string,
   name: string,
   pubkey: string,
-): Promise<CreateDeviceResponse> =>
-  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey });
+  privateKey: string,
+): Promise<void> =>
+  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey, privateKey });
 
 const enrollmentActivateUser = (
   sessionId: string,
