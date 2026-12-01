@@ -452,8 +452,10 @@ mod nv_read_tests {
     use std::collections::VecDeque;
     use tpm2_protocol::{data::TpmCc, TpmSized};
 
-    use super::super::{test_response_frame, TpmSt, TPM_HEADER_CODE_OFFSET, TPM_HEADER_SIZE};
-    use super::*;
+    use super::{
+        super::{test_response_frame, TpmSt, TPM_HEADER_CODE_OFFSET, TPM_HEADER_SIZE},
+        *,
+    };
 
     const INDEX: u32 = ECC_EK_CERTIFICATE_INDEX;
 

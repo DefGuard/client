@@ -397,8 +397,10 @@ fn rsa_parameters() -> TpmtPublicParms {
 mod tests {
     use std::collections::VecDeque;
 
-    use super::super::{test_response_frame, TpmSt, TPM_HEADER_CODE_OFFSET, TPM_HEADER_SIZE};
-    use super::*;
+    use super::{
+        super::{test_response_frame, TpmSt, TPM_HEADER_CODE_OFFSET, TPM_HEADER_SIZE},
+        *,
+    };
 
     struct FakeTransport {
         responses: VecDeque<Vec<u8>>,
