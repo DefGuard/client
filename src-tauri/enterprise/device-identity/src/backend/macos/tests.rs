@@ -109,3 +109,12 @@ async fn test_attest_identity_rejects_invalid_inputs_without_hardware() {
         Some(DeviceIdentityError::Unsupported)
     );
 }
+
+#[tokio::test]
+async fn test_prove_possession_rejects_a_tpm_identity_without_hardware() {
+    let challenge = PossessionChallenge { data: vec![1] };
+    assert_eq!(
+        prove_possession(&tpm_identity(), &challenge).await.err(),
+        Some(DeviceIdentityError::Unsupported)
+    );
+}

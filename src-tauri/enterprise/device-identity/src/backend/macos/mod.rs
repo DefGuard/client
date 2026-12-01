@@ -7,9 +7,9 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::{
-    AppleCapabilities, AppleEvidence, AttestationChallenge, AttestationIdentity, AttestationMethod,
-    AttestationRequest, AttestationResponse, BackendKind, Capabilities, DeviceIdentityError,
-    Identity, PlatformCapabilities, PossessionChallenge, PossessionProof,
+    AppleAssertion, AppleCapabilities, AppleEvidence, AttestationChallenge, AttestationIdentity,
+    AttestationMethod, AttestationRequest, AttestationResponse, BackendKind, Capabilities,
+    DeviceIdentityError, Identity, PlatformCapabilities, PossessionChallenge, PossessionProof,
 };
 
 pub(super) async fn capabilities() -> Result<Capabilities, DeviceIdentityError> {
@@ -74,6 +74,7 @@ fn map_error(error: Option<&NSError>) -> DeviceIdentityError {
     }
     match DCError(error.code()) {
         DCError::FeatureUnsupported => DeviceIdentityError::Unsupported,
+        // New keys also fail on Reduced Security, so callers replace the key only once.
         DCError::InvalidKey => DeviceIdentityError::IdentityLost,
         DCError::ServerUnavailable => DeviceIdentityError::TemporarilyUnavailable,
         _ => DeviceIdentityError::BackendFailure,
@@ -101,15 +102,10 @@ pub(super) async fn attest_identity(
     let AttestationChallenge::AppleAppAttest = request.challenge else {
         return Err(DeviceIdentityError::InvalidChallenge);
     };
-    wait_for(
-        |handler| unsafe {
-            DCAppAttestService::sharedService().attestKey_clientDataHash_completionHandler(
-                &NSString::from_str(key_id),
-                &NSData::with_bytes(&Sha256::digest(&request.data)),
-                handler,
-            )
-        },
-        NSData::to_vec,
+    sign_data(
+        key_id,
+        &request.data,
+        DCAppAttestService::attestKey_clientDataHash_completionHandler,
     )
     .await
     .map(|attestation_object| {
@@ -118,10 +114,45 @@ pub(super) async fn attest_identity(
 }
 
 pub(super) async fn prove_possession(
-    _identity: &Identity,
-    _challenge: &PossessionChallenge,
+    identity: &Identity,
+    challenge: &PossessionChallenge,
 ) -> Result<PossessionProof, DeviceIdentityError> {
-    Err(DeviceIdentityError::Unsupported)
+    let Identity::AppleAppAttest { key_id } = identity else {
+        return Err(DeviceIdentityError::Unsupported);
+    };
+    sign_data(
+        key_id,
+        &challenge.data,
+        DCAppAttestService::generateAssertion_clientDataHash_completionHandler,
+    )
+    .await
+    .map(|assertion_object| PossessionProof::AppleAssertion(AppleAssertion { assertion_object }))
+}
+
+type SignMethod = unsafe fn(
+    &DCAppAttestService,
+    &NSString,
+    &NSData,
+    &DynBlock<dyn Fn(*mut NSData, *mut NSError)>,
+);
+
+async fn sign_data(
+    key_id: &str,
+    data: &[u8],
+    method: SignMethod,
+) -> Result<Vec<u8>, DeviceIdentityError> {
+    wait_for(
+        |handler| unsafe {
+            method(
+                &DCAppAttestService::sharedService(),
+                &NSString::from_str(key_id),
+                &NSData::with_bytes(&Sha256::digest(data)),
+                handler,
+            )
+        },
+        NSData::to_vec,
+    )
+    .await
 }
 
 #[cfg(test)]

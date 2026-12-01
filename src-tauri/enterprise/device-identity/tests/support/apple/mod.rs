@@ -176,8 +176,9 @@ pub fn verify_assertion(
         counter > verifier.counter,
         "assertion counter did not increase",
     )?;
-    let message = [auth_data, &Sha256::digest(data)[..]].concat();
-    verify_signature(&verifier.key, &message, signature)?;
+    // Apple signs SHA-256(nonce), and verify_signature adds that outer hash.
+    let nonce = Sha256::digest([auth_data, &Sha256::digest(data)[..]].concat());
+    verify_signature(&verifier.key, &nonce, signature)?;
     verifier.counter = counter;
     Ok(())
 }
