@@ -1791,10 +1791,12 @@ version = "2.3.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.23.1",
+ "block2",
  "cfb-mode",
  "ciborium",
  "hmac 0.12.1",
  "objc2-device-check",
+ "objc2-foundation",
  "p256",
  "picky-asn1",
  "picky-asn1-der",
