@@ -2,11 +2,12 @@
   "build": {
     "beforeBundleCommand": {
       "cwd": "../swift",
-      "script": "./build.sh VPNSystemExtension Installer && ./sparkle.sh"
+      "script": "./build.sh VPNSystemExtension Installer"
     },
     "features": ["macos_installer"]
   },
   "bundle": {
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/macos/32x32.png",
       "icons/macos/128x128.png",
@@ -16,13 +17,16 @@
     ],
     "macOS": {
       "entitlements": "Installer.entitlements",
-      "frameworks": ["../swift/Sparkle/Sparkle.framework"],
-      "infoPlist": "Info.dmg.plist",
       "files": {
         "embedded.provisionprofile": "/Users/admin/Library/Developer/Xcode/UserData/Provisioning Profiles/fbbc4fe8-8738-432c-a647-484dee3f95bb.provisionprofile",
         "Library/SystemExtensions/net.defguard.VPNExtension.systemextension": "../swift/extension/build/Installer/VPNSystemExtension.systemextension"
       }
     },
-    "targets": ["dmg"]
+    "targets": ["app", "dmg"]
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true
+    }
   }
 }

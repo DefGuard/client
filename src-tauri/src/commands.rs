@@ -1588,27 +1588,26 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
 
 /// Whether `start_update` can install updates in place in this build.
 #[tauri::command]
-pub fn can_install_update() -> bool {
+pub fn can_install_update(handle: AppHandle) -> bool {
     #[cfg(windows)]
     {
+        let _ = handle;
         true
     }
     #[cfg(all(target_os = "macos", feature = "macos_installer"))]
     {
-        crate::sparkle::available()
+        crate::self_update::available(&handle)
     }
     #[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
     {
+        let _ = handle;
         false
     }
 }
 
-/// Installs the latest release in place.
-///
-/// On Windows the service installs it and relaunches the app, so this returns the version being
-/// installed and quits. On macOS Sparkle shows its own update window, so this returns `None`.
+/// Returns the version being installed; the app then quits or restarts.
 #[tauri::command(async)]
-pub async fn start_update(handle: AppHandle) -> Result<Option<String>, Error> {
+pub async fn start_update(handle: AppHandle) -> Result<String, Error> {
     #[cfg(windows)]
     {
         let version = DAEMON_CLIENT
@@ -1622,26 +1621,16 @@ pub async fn start_update(handle: AppHandle) -> Result<Option<String>, Error> {
             .into_inner()
             .version;
         info!("The service is installing version {version}, quitting the application.");
-        tauri::async_runtime::spawn(async move {
-            // Give the UI a moment to receive the response.
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            handle.exit(0);
-        });
-        Ok(Some(version))
+        // The service relaunches the app once the installer is done.
+        after_response(move || handle.exit(0));
+        Ok(version)
     }
     #[cfg(all(target_os = "macos", feature = "macos_installer"))]
     {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        handle
-            .run_on_main_thread(move || {
-                let mtm = objc2::MainThreadMarker::new().expect("not on the main thread");
-                let _ = tx.send(crate::sparkle::check_for_updates(mtm));
-            })
-            .map_err(|err| Error::CommandError(err.to_string()))?;
-        rx.await
-            .map_err(|err| Error::CommandError(err.to_string()))?
-            .map_err(|err| Error::CommandError(err.into()))?;
-        Ok(None)
+        let version = crate::self_update::install(&handle).await?;
+        info!("Installed version {version}, restarting the application.");
+        after_response(move || handle.restart());
+        Ok(version)
     }
     #[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
     {
@@ -1650,6 +1639,15 @@ pub async fn start_update(handle: AppHandle) -> Result<Option<String>, Error> {
             "Automatic updates are not supported in this build".into(),
         ))
     }
+}
+
+/// Lets the UI receive the response first.
+#[cfg(any(windows, all(target_os = "macos", feature = "macos_installer")))]
+fn after_response(action: impl FnOnce() + Send + 'static) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        action();
+    });
 }
 
 #[tauri::command]

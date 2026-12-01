@@ -132,8 +132,8 @@ const getPlatformHeader = (): Promise<string> => invoke(TauriCommand.GetPlatform
 const getLatestAppVersion = (): Promise<NewAppVersionInfo> =>
   invoke(TauriCommand.GetLatestAppVersion);
 
-// Resolves with the version being installed (Windows) or null when Sparkle took over (macOS).
-const startUpdate = (): Promise<string | null> => invoke(TauriCommand.StartUpdate);
+// Resolves with the version being installed; the app restarts shortly after.
+const startUpdate = (): Promise<string> => invoke(TauriCommand.StartUpdate);
 
 const canInstallUpdate = (): Promise<boolean> => invoke(TauriCommand.CanInstallUpdate);
 

@@ -26,15 +26,12 @@ const UpdateAvailable = ({ info }: { info: NewAppVersionInfo }) => {
   const { data: canInstallInPlace = false } = useQuery(getCanInstallUpdateQueryOptions);
   const {
     mutate: startUpdate,
-    data: installingVersion,
     isPending,
+    isSuccess,
   } = useMutation({
     mutationFn: api.startUpdate,
     onSuccess: (version) => {
-      // Without a version, Sparkle's own window takes over.
-      if (version) {
-        Snackbar.default(`Installing version ${version}. The app will restart shortly.`);
-      }
+      Snackbar.default(`Installing version ${version}. The app will restart shortly.`);
     },
     onError: (e) => {
       void logError(`Starting update failed: ${e}`);
@@ -52,7 +49,7 @@ const UpdateAvailable = ({ info }: { info: NewAppVersionInfo }) => {
         <Button
           text={`Update to ${info.version} version now`}
           {...(canInstallInPlace
-            ? { loading: isPending || !!installingVersion, onClick: () => startUpdate() }
+            ? { loading: isPending || isSuccess, onClick: () => startUpdate() }
             : {
                 iconRight: IconKind.OpenInNewWindow,
                 onClick: () => openUrl(info.update_url),

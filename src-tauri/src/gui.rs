@@ -318,9 +318,10 @@ pub fn run_app() {
             }
 
             #[cfg(all(target_os = "macos", feature = "macos_installer"))]
-            crate::sparkle::init(
-                objc2::MainThreadMarker::new().expect("Tauri runs setup on the main thread"),
-            );
+            if crate::self_update::has_pubkey(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
 
             // macOS: see `autostart` module.
             #[cfg(not(target_os = "macos"))]
