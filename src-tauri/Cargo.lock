@@ -1770,6 +1770,7 @@ name = "defguard-client-device-attestation"
 version = "2.3.0"
 dependencies = [
  "defguard-client-core",
+ "defguard-client-device-identity",
  "defguard-client-proto",
  "futures-util",
  "hyper-util",

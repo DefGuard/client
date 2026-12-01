@@ -18,6 +18,9 @@ sqlx.workspace = true
 tokio.workspace = true
 tonic.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+defguard-client-device-identity = { path = "../device-identity" }
+
 [dev-dependencies]
 futures-util.workspace = true
 hyper-util.workspace = true

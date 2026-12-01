@@ -1860,14 +1860,18 @@ pub async fn enrollment_create_device(
         pubkey,
         private_key,
         |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         |instance_id, core_device_id| async move {
+            #[cfg(target_os = "linux")]
+            let backend = DAEMON_CLIENT.clone();
+            #[cfg(target_os = "macos")]
+            let backend = defguard_client_device_attestation::IdentityBackend::AppAttest;
             defguard_client_device_attestation::attest_device(
                 &session,
                 &DB_POOL,
                 instance_id,
                 core_device_id,
-                DAEMON_CLIENT.clone(),
+                backend,
             )
             .await
         },
@@ -1882,7 +1886,7 @@ async fn register_and_save_device<'a>(
     pubkey: String,
     private_key: String,
     apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     attest: impl AsyncFnOnce(Id, Id) -> defguard_client_device_attestation::AttestationOutcome,
 ) -> Result<(), String> {
     let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
@@ -1912,7 +1916,7 @@ async fn register_and_save_device<'a>(
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let core_device_id = config.device.as_ref().and_then(|device| {
         if device.pubkey != pubkey {
             warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
@@ -1936,9 +1940,9 @@ async fn register_and_save_device<'a>(
     .map_err(|error| error.to_string())?;
     info!("Enrolled device \"{name}\" as local instance {instance_id}");
 
-    // The SQLite transaction is committed before any TPM or remote attestation operation.
+    // The SQLite transaction is committed before any identity or remote attestation operation.
     // A failed attestation leaves the saved WireGuard configuration usable.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(core_device_id) = core_device_id {
         attest(instance_id, core_device_id).await;
     } else {
@@ -1946,7 +1950,7 @@ async fn register_and_save_device<'a>(
             "Skipping attestation for local instance {instance_id} without a matching Core device"
         );
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     debug!("Skipping attestation for local instance {instance_id}: unsupported platform");
     Ok(())
 }
@@ -4250,5 +4254,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod enrollment_tests;
