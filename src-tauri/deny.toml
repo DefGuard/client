@@ -155,6 +155,12 @@ exceptions = [
     { allow = [
         "LicenseRef-Proprietary",
     ], crate = "defguard-client-device-verification" },
+    { allow = [
+        "LicenseRef-Proprietary",
+    ], crate = "defguard-client-device-attestation" },
+    { allow = [
+        "LicenseRef-Proprietary",
+    ], crate = "defguard-client-device-identity" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,
