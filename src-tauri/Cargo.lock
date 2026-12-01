@@ -1794,6 +1794,7 @@ dependencies = [
  "cfb-mode",
  "ciborium",
  "hmac 0.12.1",
+ "objc2-device-check",
  "p256",
  "picky-asn1",
  "picky-asn1-der",
@@ -4931,6 +4932,17 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-device-check"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac508663f8dc531bc227c1e5bc75d8d847b5f1850baee828fd263b8ff353176d"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
