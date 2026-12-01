@@ -623,9 +623,30 @@ pub async fn save_device_config(
     response: DeviceConfigResponse,
     handle: AppHandle,
 ) -> Result<SaveDeviceConfigResponse, Error> {
-    debug!("Saving device configuration: {response:#?}.");
+    persist_device_config(private_key, response, handle).await
+}
 
-    let mut transaction = DB_POOL.begin().await?;
+async fn persist_device_config(
+    private_key: String,
+    response: DeviceConfigResponse,
+    handle: AppHandle,
+) -> Result<SaveDeviceConfigResponse, Error> {
+    let instance = write_device_config(&DB_POOL, private_key, response).await?;
+    apply_device_config(instance, handle).await
+}
+
+async fn write_device_config(
+    pool: &sqlx::SqlitePool,
+    private_key: String,
+    response: DeviceConfigResponse,
+) -> Result<Instance<Id>, Error> {
+    debug!(
+        "Saving device configuration with {} locations",
+        response.configs.len()
+    );
+
+    // The instance, WireGuard keys, and locations must commit together.
+    let mut transaction = pool.begin().await?;
     let instance_info = response.instance.ok_or_else(|| {
         Error::ResourceNotFound("instance info in device config response".to_string())
     })?;
@@ -652,15 +673,8 @@ pub async fn save_device_config(
         Error::ResourceNotFound("device info in device config response".to_string())
     })?;
     let keys = WireguardKeys::new(instance.id, device.pubkey, private_key);
-    debug!(
-        "Saving wireguard key {} for instance {}({})",
-        keys.pubkey, instance.name, instance.id
-    );
-    let keys = keys.save(&mut *transaction).await?;
-    debug!(
-        "Saved wireguard key {} for instance {}({})",
-        keys.pubkey, instance.name, instance.id
-    );
+    debug!("Saving WireGuard keys for instance {}", instance.id);
+    keys.save(&mut *transaction).await?;
     for dev_config in response.configs {
         let new_location = into_location(dev_config, instance.id);
         debug!(
@@ -675,10 +689,15 @@ pub async fn save_device_config(
     }
     transaction.commit().await?;
 
-    clear_provisioning_after_instance_save(&handle, &instance.uuid);
+    info!("Saved WireGuard configuration for local instance {instance}");
+    Ok(instance)
+}
 
-    info!("New instance {instance} created.");
-    trace!("Created following instance: {instance:#?}");
+async fn apply_device_config(
+    instance: Instance<Id>,
+    handle: AppHandle,
+) -> Result<SaveDeviceConfigResponse, Error> {
+    clear_provisioning_after_instance_save(&handle, &instance.uuid);
 
     if Instance::tunnels_disabled(&*DB_POOL).await? {
         disconnect_all_tunnels(&handle).await?;
@@ -1844,20 +1863,120 @@ pub async fn enrollment_start(
     })
 }
 
+/// Registers a device, saves its configuration, and attempts attestation before returning.
 #[tauri::command(async)]
 pub async fn enrollment_create_device(
     session_id: String,
     name: String,
     pubkey: String,
+    private_key: String,
     state: State<'_, AppState>,
-) -> Result<DeviceConfigResponse, String> {
-    debug!("Creating device \"{name}\"");
-    let session = get_enrollment_session(&state, &session_id)?;
-    let result = enrollment::enrollment_create_device(session, name, pubkey)
+    handle: AppHandle,
+) -> Result<(), String> {
+    debug!("Enrolling device \"{name}\"");
+    let session = get_enrollment_session(&state, &session_id).inspect_err(|_| {
+        warn!("Cannot enroll device \"{name}\": enrollment session unavailable");
+    })?;
+    register_and_save_device(
+        || &DB_POOL,
+        session.clone(),
+        name,
+        pubkey,
+        private_key,
+        |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
+        #[cfg(target_os = "linux")]
+        |instance_id, core_device_id| async move {
+            defguard_client_device_attestation::attest_device(
+                &session,
+                &DB_POOL,
+                instance_id,
+                core_device_id,
+                DAEMON_CLIENT.clone(),
+            )
+            .await
+        },
+    )
+    .await
+}
+
+async fn register_and_save_device<'a>(
+    pool: impl FnOnce() -> &'a sqlx::SqlitePool,
+    session: enrollment::EnrollmentSession,
+    name: String,
+    pubkey: String,
+    private_key: String,
+    apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
+    #[cfg(target_os = "linux")]
+    attest: impl AsyncFnOnce(Id, Id) -> defguard_client_device_attestation::AttestationOutcome,
+) -> Result<(), String> {
+    let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await
+        .inspect_err(|err| match err {
+            enrollment::EnrollmentError::TokenExpired => {
+                warn!(
+                "Registration rejected for device \"{name}\": enrollment token invalid or expired"
+            );
+            }
+            enrollment::EnrollmentError::ProxyError { status, .. }
+                if (400..500).contains(status) =>
+            {
+                warn!("Registration rejected for device \"{name}\": proxy HTTP {status}");
+            }
+            enrollment::EnrollmentError::ProxyError { status, .. } => {
+                error!("Registration failed for device \"{name}\": proxy HTTP {status}");
+            }
+            enrollment::EnrollmentError::NetworkError { .. } => {
+                error!("Registration failed for device \"{name}\": network error");
+            }
+            _ => error!(
+                "Registration failed for device \"{name}\": invalid enrollment request or response"
+            ),
+        })
         .map_err(err_to_json)?;
-    info!("Device created");
-    Ok(result)
+
+    // Use only the ID returned by Core for the WireGuard key submitted by this command.
+    // Older servers or inconsistent responses can leave us without an attestation target.
+    #[cfg(target_os = "linux")]
+    let core_device_id = config.device.as_ref().and_then(|device| {
+        if device.pubkey != pubkey {
+            warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
+            None
+        } else if device.id > 0 {
+            Some(device.id)
+        } else {
+            None
+        }
+    });
+    info!("Core accepted registration for device \"{name}\"");
+    debug!("Saving local configuration for device \"{name}\"");
+    let instance_id = async {
+        let instance = write_device_config(pool(), private_key, config).await?;
+        let instance_id = instance.id;
+        apply(instance).await?;
+        Ok::<_, Error>(instance_id)
+    }
+    .await
+    .inspect_err(|_| error!("Could not complete configuration save for device \"{name}\""))
+    .map_err(|error| error.to_string())?;
+    info!("Enrolled device \"{name}\" as local instance {instance_id}");
+
+    // The SQLite transaction is committed before any TPM or remote attestation operation.
+    // A failed attestation leaves the saved WireGuard configuration usable.
+    #[cfg(target_os = "linux")]
+    if let Some(core_device_id) = core_device_id {
+        attest(instance_id, core_device_id).await;
+    } else {
+        debug!(
+            "Skipping attestation for local instance {} without a matching Core device",
+            instance_id
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    debug!(
+        "Skipping attestation for local instance {}: unsupported platform",
+        instance_id
+    );
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -4158,3 +4277,6 @@ mod tests {
         assert!(sessions_are_empty(&state));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod enrollment_tests;

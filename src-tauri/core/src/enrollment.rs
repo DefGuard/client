@@ -57,7 +57,7 @@ pub struct EnrollmentSession {
 
 /// Send a JSON POST request to an enrollment endpoint with the session
 /// cookie and standard client headers.
-async fn enrollment_post(
+pub async fn enrollment_post(
     session: &EnrollmentSession,
     path: &str,
     body: serde_json::Value,
@@ -182,7 +182,7 @@ pub async fn enrollment_start(
 ///
 /// POSTs `{ "name": "...", "pubkey": "..." }` to
 /// `/api/v1/enrollment/create_device` and returns the full device
-/// configuration response as a JSON value.
+/// configuration response.
 pub async fn enrollment_create_device(
     session: EnrollmentSession,
     name: String,

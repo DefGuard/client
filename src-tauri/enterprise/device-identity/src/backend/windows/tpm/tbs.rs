@@ -137,8 +137,7 @@ fn map_tbs_error(status: u32) -> DeviceIdentityError {
 mod tests {
     use tpm2_protocol::{data::TpmCc, TpmResult, TpmUnmarshal};
 
-    use super::super::send;
-    use super::*;
+    use super::{super::send, *};
 
     struct ResponseBody(Vec<u8>);
 
