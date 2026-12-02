@@ -12,6 +12,8 @@ use defguard_client_proto::defguard::{
 };
 
 #[cfg(test)]
+mod flow_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) async fn create() -> Result<CreateDeviceIdentityResponse, IdentityErrorCode> {

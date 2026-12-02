@@ -1759,6 +1759,7 @@ dependencies = [
 name = "defguard-client-device-attestation"
 version = "2.3.0"
 dependencies = [
+ "ciborium",
  "defguard-client-core",
  "defguard-client-device-identity",
  "defguard-client-proto",
@@ -1767,6 +1768,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tempfile",
  "tokio",

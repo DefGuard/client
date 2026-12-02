@@ -4,11 +4,13 @@ on:
     branches:
       - main
       - dev
-      - 'release/**'
-      - 'stable/**'
+      - "release/**"
+      - "stable/**"
+      # Temporary, remove after one run.
+      - macos-enrollment-attestation
     paths-ignore:
-      - '*.md'
-      - 'LICENSE'
+      - "*.md"
+      - "LICENSE"
 permissions:
   contents: read
 env:
@@ -38,3 +40,23 @@ jobs:
         shell: cmd
         run: |
           cargo test -p defguard-client-device-identity --locked
+  # Hardware tests stay ignored here.
+  test-macos:
+    name: macOS device identity
+    runs-on:
+      - self-hosted
+      - macOS
+      - native
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Run tests
+        working-directory: src-tauri/
+        run: cargo test -p defguard-client-device-identity -p defguard-client-device-attestation --locked
