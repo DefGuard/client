@@ -21,8 +21,10 @@ const ECC_PROFILE: AsymmetricAlgorithmSelection =
 const RSA_PROFILE: AsymmetricAlgorithmSelection =
     AsymmetricAlgorithmSelection::Rsa(RsaKeyBits::Rsa2048);
 
-/// Selects ECC, then RSA by certificate presence, defaulting to ECC if both are absent.
-/// Only missing NV indices are ignored, other read errors propagate.
+/// Selects ECC P-256 if its EK certificate exists, then RSA-2048.
+///
+/// If neither NV index exists, returns the ECC profile without a certificate.
+/// Any other read error propagates instead of triggering a fallback.
 fn select_profile(
     context: &mut Context,
 ) -> Result<(AsymmetricAlgorithmSelection, Option<Vec<u8>>), Error> {
@@ -36,8 +38,9 @@ fn select_profile(
     Ok((ECC_PROFILE, None))
 }
 
-/// Compares the TPM public key with the certificate's SubjectPublicKeyInfo.
-/// Malformed DER returns a backend error rather than a key mismatch.
+/// Checks whether a DER certificate contains the TPM public key.
+///
+/// Malformed DER returns a backend error. This check does not validate trust.
 pub(super) fn certificate_matches(
     public: &Public,
     certificate: &[u8],
@@ -55,6 +58,10 @@ const MAX_CERTIFICATES: usize = 8;
 const MAX_CERTIFICATE_BYTES: usize = 32 * 1024;
 const MAX_CHAIN_BYTES: usize = 128 * 1024;
 
+/// Returns the EK certificate first, followed by any issuer candidates from TPM NV.
+///
+/// If the optional chain cannot be read or parsed within the limits, returns only
+/// the EK certificate so Core can still try its bundled issuers.
 fn certificate_chain(context: &mut Context, leaf: Vec<u8>) -> Vec<Vec<u8>> {
     let mut chain = vec![leaf];
     let budget = MAX_CHAIN_BYTES.saturating_sub(chain[0].len());
@@ -68,6 +75,10 @@ fn certificate_chain(context: &mut Context, leaf: Vec<u8>) -> Vec<Vec<u8>> {
     chain
 }
 
+/// Joins the contents of the TCG issuer-chain NV indices in index order.
+///
+/// Gaps are allowed. The byte budget excludes the EK certificate. Returns `None`
+/// if enumeration or reading fails, or if the fragments exceed the budget.
 fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut next = CHAIN_FIRST;
@@ -119,6 +130,10 @@ fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>>
     Some(bytes)
 }
 
+/// Splits concatenated DER into distinct issuer candidates, excluding the EK certificate.
+///
+/// Preserves the original bytes and order. Returns `None` for malformed DER or if
+/// the certificate size or count limit is exceeded. Does not verify the chain.
 fn parse_chain(leaf: &[u8], mut bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut chain = Vec::<Vec<u8>>::new();
     // Keep the original DER. Re-encoding a certificate could change signed bytes.
@@ -139,8 +154,11 @@ fn parse_chain(leaf: &[u8], mut bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     Some(chain)
 }
 
-/// Recreates and flushes a transient EK, assuming empty Endorsement authorization.
-/// Returns its input template and public data, rejecting a mismatched NV certificate.
+/// Returns the template, public key, and available certificates for a transient EK.
+///
+/// Requires empty Endorsement authorization. Flushes the transient key after
+/// reading its public data. A missing EK certificate yields an empty chain, but
+/// a certificate for a different key is rejected.
 pub(super) fn read(context: &mut Context) -> Result<TpmEndorsementKey, DeviceIdentityError> {
     let (profile, certificate) = select_profile(context).map_err(tpm_error)?;
     let template = ek::create_ek_public_from_default_template_2(profile, None)
