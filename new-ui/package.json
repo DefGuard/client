@@ -14,7 +14,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@biomejs/biome": "2.6.9",
     "@floating-ui/react": "^0.27.20",
     "@fluentui/keyboard-keys": "^9.0.10",
     "@stablelib/base64": "^2.0.2",
@@ -36,7 +35,6 @@
     "clsx": "^2.1.1",
     "dayjs": "^1.11.23",
     "motion": "^14.14.0",
-    "prettier": "^3.10.1",
     "qrcode.react": "^4.2.0",
     "radashi": "^13.1.1",
     "react": "^19.3.1",
@@ -48,11 +46,11 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "rxjs": "^7.8.2",
-    "sass": "^1.108.2",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@tanstack/devtools-vite": "^0.8.7",
     "@tanstack/router-plugin": "^1.169.0",
     "@testing-library/react": "^16.3.3",
@@ -64,6 +62,8 @@
     "autoprefixer": "^10.7.0",
     "globals": "^17.14.0",
     "jsdom": "^31.0.1",
+    "prettier": "^3.10.1",
+    "sass": "^1.108.2",
     "stylelint": "^18.1.0",
     "stylelint-config-standard-scss": "^18.0.0",
     "stylelint-scss": "^7.5.0",

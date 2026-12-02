@@ -25,6 +25,9 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 defguard-client-device-identity = { path = "../enterprise/device-identity" }
+netlink-packet-core = "0.9"
+netlink-packet-route = "0.34"
+netlink-sys = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
