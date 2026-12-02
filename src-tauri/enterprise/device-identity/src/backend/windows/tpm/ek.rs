@@ -499,10 +499,4 @@ fn subject_public_key_info(
 }
 
 #[cfg(test)]
-mod nv_read_tests;
-
-#[cfg(test)]
-mod cache_tests;
-
-#[cfg(test)]
-mod template_tests;
+mod tests;
