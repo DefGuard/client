@@ -1,17 +1,15 @@
-use std::io::Read;
-
 use picky_asn1_x509::{Certificate, SubjectPublicKeyInfo};
 use tss_esapi::{
-    abstraction::{ek, nv::NvOpenOptions, AsymmetricAlgorithmSelection},
+    abstraction::{ek, nv::max_nv_buffer_size, AsymmetricAlgorithmSelection},
     constants::{response_code::Tss2ResponseCodeKind, CapabilityType},
-    handles::{KeyHandle, TpmHandle},
+    handles::{KeyHandle, NvIndexHandle, NvIndexTpmHandle, TpmHandle},
     interface_types::{ecc::EccCurve, key_bits::RsaKeyBits, resource_handles::NvAuth},
-    structures::{CapabilityData, Public},
+    structures::{CapabilityData, MaxNvBuffer, Public},
     traits::Marshall,
-    Context, Error,
+    Context, Error, WrapperErrorKind,
 };
 
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::tpm_error;
 use crate::{
@@ -27,21 +25,124 @@ const ECC_PROFILE: AsymmetricAlgorithmSelection =
 const RSA_PROFILE: AsymmetricAlgorithmSelection =
     AsymmetricAlgorithmSelection::Rsa(RsaKeyBits::Rsa2048);
 
-/// Selects ECC P-256 if its EK certificate exists, then RSA-2048.
-///
-/// If neither NV index exists, returns the ECC profile without a certificate.
-/// Any other read error propagates instead of triggering a fallback.
+const ECC_EK_CERTIFICATE_INDEX: u32 = 0x01C0_000A;
+const RSA_EK_CERTIFICATE_INDEX: u32 = 0x01C0_0002;
+
+/// Tries ECC before RSA, skipping absent or unreadable certificates.
 fn select_profile(
     context: &mut Context,
 ) -> Result<(AsymmetricAlgorithmSelection, Option<Vec<u8>>), Error> {
-    for profile in [ECC_PROFILE, RSA_PROFILE] {
-        match ek::retrieve_ek_pubcert(context, profile) {
-            Ok(certificate) => return Ok((profile, Some(certificate))),
-            Err(Error::Tss2Error(code)) if code.kind() == Some(Tss2ResponseCodeKind::Handle) => {}
-            Err(error) => return Err(error),
+    for (profile, index) in [
+        (ECC_PROFILE, ECC_EK_CERTIFICATE_INDEX),
+        (RSA_PROFILE, RSA_EK_CERTIFICATE_INDEX),
+    ] {
+        if let Some(fragment) = read_nv_prefix(context, NvIndexTpmHandle::new(index)?, usize::MAX)?
+        {
+            return Ok((profile, Some(fragment.bytes)));
         }
     }
     Ok((ECC_PROFILE, None))
+}
+
+fn nv_unavailable(error: Error, reading_data: bool) -> Result<Option<ChainFragments>, Error> {
+    match error {
+        Error::Tss2Error(code) if code.kind() == Some(Tss2ResponseCodeKind::Handle) => Ok(None),
+        Error::Tss2Error(code)
+            if reading_data
+                && matches!(
+                    code.kind(),
+                    Some(
+                        Tss2ResponseCodeKind::NvLocked
+                            | Tss2ResponseCodeKind::NvAuthorization
+                            | Tss2ResponseCodeKind::NvUninitialized
+                            | Tss2ResponseCodeKind::AuthFail
+                            | Tss2ResponseCodeKind::BadAuth
+                            | Tss2ResponseCodeKind::PolicyFail
+                    )
+                ) =>
+        {
+            Ok(None)
+        }
+        other => Err(other),
+    }
+}
+
+/// Reads with empty index authorization only if the public attributes make it safe.
+fn read_nv_prefix(
+    context: &mut Context,
+    index: NvIndexTpmHandle,
+    budget: usize,
+) -> Result<Option<ChainFragments>, Error> {
+    let mut handle = match context
+        .execute_without_session(|ctx| ctx.tr_from_tpm_public(TpmHandle::NvIndex(index)))
+    {
+        Ok(handle) => handle,
+        Err(error) => return nv_unavailable(error, false),
+    };
+    let nv_handle = NvIndexHandle::from(handle);
+    let result = read_nv_data(context, nv_handle, index, budget);
+    let closed = context.execute_without_session(|ctx| ctx.tr_close(&mut handle));
+    let fragment = result?;
+    closed?;
+    Ok(fragment)
+}
+
+fn read_nv_data(
+    context: &mut Context,
+    handle: NvIndexHandle,
+    index: NvIndexTpmHandle,
+    budget: usize,
+) -> Result<Option<ChainFragments>, Error> {
+    let (public, _) = match context.execute_without_session(|ctx| ctx.nv_read_public(handle)) {
+        Ok(public) => public,
+        Err(error) => return nv_unavailable(error, false),
+    };
+    let invalid_response = || Error::WrapperError(WrapperErrorKind::WrongValueFromTpm);
+    if public.nv_index() != index {
+        return Err(invalid_response());
+    }
+    // AUTHREAD does not tell us whether the authorization is empty. Without
+    // NO_DA, a failed attempt could increment the TPM's lockout counter.
+    let attributes = public.attributes();
+    if !attributes.auth_read() || !attributes.no_da() {
+        debug!(
+            nv_index = u32::from(TpmHandle::NvIndex(index)),
+            "Skipping TPM certificate NV index without AUTHREAD and NO_DA"
+        );
+        return Ok(None);
+    }
+    let data_size = public.data_size();
+    let read_limit = context
+        .execute_without_session(max_nv_buffer_size)?
+        .min(MaxNvBuffer::MAX_SIZE);
+    if data_size == 0 || read_limit == 0 {
+        return Err(invalid_response());
+    }
+    let to_read = data_size.min(budget);
+    let result = context.execute_with_nullauth_session(|ctx| {
+        let mut bytes = Vec::with_capacity(to_read);
+        while bytes.len() < to_read {
+            let size = (to_read - bytes.len()).min(read_limit);
+            let chunk = ctx.nv_read(
+                NvAuth::NvIndex(handle),
+                handle,
+                u16::try_from(size).map_err(|_| invalid_response())?,
+                u16::try_from(bytes.len()).map_err(|_| invalid_response())?,
+            )?;
+            if chunk.len() != size {
+                return Err(invalid_response());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(ChainFragments {
+            bytes,
+            truncated: to_read < data_size,
+        })
+    });
+    match result {
+        Ok(fragment) => Ok(Some(fragment)),
+        Err(error) => nv_unavailable(error, true),
+    }
 }
 
 /// Checks whether a DER certificate contains the TPM public key.
@@ -88,23 +189,16 @@ fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
             let TpmHandle::NvIndex(nv_index_handle) = handle else {
                 return None;
             };
-            let truncated = context
-                .execute_with_nullauth_session(|ctx| -> tss_esapi::Result<Option<bool>> {
-                    let auth = ctx.execute_without_session(|ctx| ctx.tr_from_tpm_public(handle))?;
-                    let reader = NvOpenOptions::ExistingIndex {
-                        nv_index_handle,
-                        auth_handle: NvAuth::NvIndex(auth.into()),
-                    }
-                    .open(ctx)?;
-                    let remaining = MAX_NV_CHAIN_BYTES - bytes.len();
-                    let to_read = reader.size().min(remaining);
-                    let truncated = to_read < reader.size();
-                    let read = reader.take(to_read as u64).read_to_end(&mut bytes);
-                    Ok((read.ok() == Some(to_read)).then_some(truncated))
-                })
-                .ok()??;
-            if truncated {
-                return Some(ChainFragments { bytes, truncated });
+            // A listed but unreadable fragment invalidates the optional chain.
+            let fragment =
+                read_nv_prefix(context, nv_index_handle, MAX_NV_CHAIN_BYTES - bytes.len())
+                    .ok()??;
+            bytes.extend(fragment.bytes);
+            if fragment.truncated {
+                return Some(ChainFragments {
+                    bytes,
+                    truncated: true,
+                });
             }
             next = index + 1;
         }

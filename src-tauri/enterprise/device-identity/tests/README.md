@@ -55,11 +55,13 @@ Creation assumes empty Owner and Endorsement authorization. It creates a
 transient EK using a default tss-esapi profile, preferring ECC P-256 when its NV
 certificate is present, otherwise RSA-2048 when its certificate is present. Without
 either certificate it uses ECC P-256 and returns an empty certificate list. Other NV
-read errors are propagated. A certificate whose public key differs from the default
+read errors are propagated unless they indicate an unreadable index. A certificate whose public key differs from the default
 EK is unsupported. Manufacturer-specific templates and nonces are not handled.
 
-The backend returns the EK certificate and any readable issuer chain in the TCG
-NV certificate-chain range. It does not fetch CA certificates or contact manufacturer
+Like Windows, Linux only attempts certificate NV reads when the index advertises
+`AUTHREAD` and `NO_DA`, so an incorrect empty index authorization does not increase
+the TPM dictionary-attack counter. An unreadable issuer index leaves only the EK
+certificate. It does not fetch CA certificates or contact manufacturer
 services.
 
 `swtpm` is the preferred fixture. The backend reads `TSS2_TCTI`, defaulting
@@ -94,7 +96,8 @@ from TPM NV, ECC P-256 from the Windows cache, RSA-2048 from NV, then RSA-2048
 from the Windows cache. If none is available it uses ECC P-256 without a
 certificate. The selected certificate must match the EK public key. Optional
 issuer candidates come only from the TCG NV chain range, regardless of where the
-leaf was found. The backend applies the same limits and fallback as Linux.
+leaf was found. As on Linux, only indices with `AUTHREAD` and `NO_DA` are read
+using empty index authorization. Both apply the same collection limits and fallback.
 
 The Windows EK chain test uses a mock TPM transport and does not require hardware.
 It checks that the backend joins the issuer fragments from the TCG NV range and
