@@ -92,7 +92,17 @@ The backend uses Windows TPM Base Services (TBS) and assumes empty Owner and
 Endorsement authorization. It selects an EK certificate in this order: ECC P-256
 from TPM NV, ECC P-256 from the Windows cache, RSA-2048 from NV, then RSA-2048
 from the Windows cache. If none is available it uses ECC P-256 without a
-certificate. The selected certificate must match the EK public key.
+certificate. The selected certificate must match the EK public key. Optional
+issuer candidates come only from the TCG NV chain range, regardless of where the
+leaf was found. The backend applies the same limits and fallback as Linux.
+
+The Windows EK chain test uses a mock TPM transport and does not require hardware.
+It checks that the backend joins the issuer fragments from the TCG NV range and
+keeps the EK certificate when a fragment is unreadable. Run it on Windows with:
+
+```powershell
+cargo test -p defguard-client-device-identity --lib --locked test_collects_nv_issuers_across_pages_and_index_boundaries -- --ignored
+```
 
 From `src-tauri`, run the hardware tests in an elevated PowerShell:
 

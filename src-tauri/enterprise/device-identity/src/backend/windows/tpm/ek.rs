@@ -28,10 +28,13 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    keys, map_tpm_rc, marshal, password_auth, receive, send_frame,
+    keys, map_tpm_rc, marshal, password_auth, raw_capabilities, receive, send_frame,
     send_with_sessions_and_tpm_error, with_primary, Transport,
 };
-use crate::{DeviceIdentityError, TpmEndorsementKey};
+use crate::{
+    ek_chain::{certificate_chain, ChainFragments, MAX_CERTIFICATE_BYTES, MAX_NV_CHAIN_BYTES},
+    DeviceIdentityError, TpmEndorsementKey,
+};
 
 const ECC_EK_CERTIFICATE_INDEX: u32 = 0x01c0_000a;
 const RSA_EK_CERTIFICATE_INDEX: u32 = 0x01c0_0002;
@@ -91,7 +94,12 @@ pub(super) fn read(
                 break;
             }
         }
-        vec![matching_certificate.ok_or(DeviceIdentityError::Unsupported)?]
+        let leaf = matching_certificate.ok_or(DeviceIdentityError::Unsupported)?;
+        if leaf.len() > MAX_CERTIFICATE_BYTES {
+            tracing::warn!("TPM EK certificate exceeds the per-certificate size limit");
+            return Err(DeviceIdentityError::Unsupported);
+        }
+        certificate_chain(leaf, || read_chain_fragments(transport, nv_buffer_max))
     };
     Ok(TpmEndorsementKey {
         template: template_bytes,
@@ -150,11 +158,50 @@ fn select_profile(
     Ok((Profile::EccP256, Vec::new()))
 }
 
+/// Joins NV fragments before parsing because a certificate can span indices.
+fn read_chain_fragments(
+    transport: &mut impl Transport,
+    nv_buffer_max: Option<u32>,
+) -> Option<ChainFragments> {
+    let mut bytes = Vec::new();
+    for index in raw_capabilities::ek_chain_indices(transport).ok()? {
+        // A listed but unreadable index could contain part of a certificate.
+        // Discard the optional chain rather than joining bytes across that gap.
+        let fragment = read_nv_prefix(
+            transport,
+            index,
+            nv_buffer_max,
+            MAX_NV_CHAIN_BYTES - bytes.len(),
+        )
+        .ok()??;
+        bytes.extend(fragment.bytes);
+        if fragment.truncated {
+            return Some(ChainFragments {
+                bytes,
+                truncated: true,
+            });
+        }
+    }
+    Some(ChainFragments {
+        bytes,
+        truncated: false,
+    })
+}
+
 fn read_nv_certificate(
     transport: &mut impl Transport,
     index: u32,
     nv_buffer_max: Option<u32>,
 ) -> Result<Option<Vec<u8>>, DeviceIdentityError> {
+    Ok(read_nv_prefix(transport, index, nv_buffer_max, usize::MAX)?.map(|fragment| fragment.bytes))
+}
+
+fn read_nv_prefix(
+    transport: &mut impl Transport,
+    index: u32,
+    nv_buffer_max: Option<u32>,
+    budget: usize,
+) -> Result<Option<ChainFragments>, DeviceIdentityError> {
     let index_handle = TpmHandle::from(index);
     let public_command = TpmNvReadPublicCommand {
         handles: [index_handle],
@@ -192,10 +239,11 @@ fn read_nv_certificate(
     let read_limit = usize::try_from(nv_buffer_max)
         .map_err(|_| DeviceIdentityError::BackendFailure)?
         .min(MAX_NV_READ_SIZE);
-    let mut certificate = Vec::with_capacity(data_size);
+    let to_read = data_size.min(budget);
+    let mut bytes = Vec::with_capacity(to_read);
     let mut offset = 0;
-    while offset < data_size {
-        let read_size = read_limit.min(data_size - offset);
+    while offset < to_read {
+        let read_size = read_limit.min(to_read - offset);
         let command = TpmNvReadCommand {
             handles: [index_handle, index_handle],
             size: TpmUint16::from(
@@ -212,14 +260,17 @@ fn read_nv_certificate(
         else {
             return Ok(None);
         };
-        let bytes = response.data.as_ref();
-        if bytes.len() != read_size {
+        let chunk = response.data.as_ref();
+        if chunk.len() != read_size {
             return Err(DeviceIdentityError::BackendFailure);
         }
-        certificate.extend_from_slice(bytes);
+        bytes.extend_from_slice(chunk);
         offset += read_size;
     }
-    Ok(Some(certificate))
+    Ok(Some(ChainFragments {
+        bytes,
+        truncated: to_read < data_size,
+    }))
 }
 
 fn find_profile_certificates(certificates: &[Vec<u8>], profile: Profile) -> Vec<Vec<u8>> {
@@ -448,326 +499,10 @@ fn subject_public_key_info(
 }
 
 #[cfg(test)]
-mod nv_read_tests {
-    use std::collections::VecDeque;
-    use tpm2_protocol::{data::TpmCc, TpmSized};
-
-    use super::{
-        super::{test_response_frame, TpmSt, TPM_HEADER_CODE_OFFSET, TPM_HEADER_SIZE},
-        *,
-    };
-
-    const INDEX: u32 = ECC_EK_CERTIFICATE_INDEX;
-
-    struct FakeTransport {
-        certificate: Vec<u8>,
-        nv_attributes: TpmaNv,
-        commands: Vec<u32>,
-        indexes: Vec<u32>,
-        reads: Vec<(u16, u16)>,
-        public_error_codes: VecDeque<Option<u32>>,
-        read_error_codes: VecDeque<Option<u32>>,
-        transport_error: Option<DeviceIdentityError>,
-    }
-
-    impl Transport for FakeTransport {
-        fn submit(&mut self, command: &[u8]) -> Result<Vec<u8>, DeviceIdentityError> {
-            if let Some(error) = self.transport_error.take() {
-                return Err(error);
-            }
-            let command_code = u32::from_be_bytes(
-                command
-                    .get(TPM_HEADER_CODE_OFFSET..TPM_HEADER_SIZE)
-                    .ok_or(DeviceIdentityError::BackendFailure)?
-                    .try_into()
-                    .map_err(|_| DeviceIdentityError::BackendFailure)?,
-            );
-            let index = u32::from_be_bytes(
-                command
-                    .get(TPM_HEADER_SIZE..TPM_HEADER_SIZE + TpmHandle::SIZE)
-                    .ok_or(DeviceIdentityError::BackendFailure)?
-                    .try_into()
-                    .map_err(|_| DeviceIdentityError::BackendFailure)?,
-            );
-            self.commands.push(command_code);
-            self.indexes.push(index);
-            if command_code == TpmCc::NvReadPublic.value() {
-                if let Some(code) = self.public_error_codes.pop_front().flatten() {
-                    return Ok(error_response(code));
-                }
-                if index != ECC_EK_CERTIFICATE_INDEX && index != RSA_EK_CERTIFICATE_INDEX {
-                    return Err(DeviceIdentityError::BackendFailure);
-                }
-                return Ok(nv_read_public_response(
-                    index,
-                    self.certificate.len() as u16,
-                    self.nv_attributes,
-                ));
-            }
-            if command_code != TpmCc::NvRead.value() {
-                panic!("unexpected TPM command: {command_code:#010x}");
-            }
-            if let Some(code) = self.read_error_codes.pop_front().flatten() {
-                return Ok(error_response(code));
-            }
-            let parameters = command
-                .get(command.len().saturating_sub(4)..)
-                .ok_or(DeviceIdentityError::BackendFailure)?;
-            let size = u16::from_be_bytes(
-                parameters[..2]
-                    .try_into()
-                    .map_err(|_| DeviceIdentityError::BackendFailure)?,
-            );
-            let offset = u16::from_be_bytes(
-                parameters[2..]
-                    .try_into()
-                    .map_err(|_| DeviceIdentityError::BackendFailure)?,
-            );
-            self.reads.push((size, offset));
-            let start = usize::from(offset);
-            let end = start
-                .checked_add(usize::from(size))
-                .ok_or(DeviceIdentityError::BackendFailure)?;
-            let bytes = self
-                .certificate
-                .get(start..end)
-                .ok_or(DeviceIdentityError::BackendFailure)?;
-            let mut parameters = Vec::with_capacity(2 + bytes.len());
-            parameters.extend_from_slice(&size.to_be_bytes());
-            parameters.extend_from_slice(bytes);
-            Ok(session_response(&parameters))
-        }
-    }
-
-    fn nv_read_public_response(index: u32, data_size: u16, attributes: TpmaNv) -> Vec<u8> {
-        let mut body = Vec::with_capacity(18);
-        body.extend_from_slice(&14_u16.to_be_bytes());
-        body.extend_from_slice(&index.to_be_bytes());
-        body.extend_from_slice(&0x000b_u16.to_be_bytes());
-        body.extend_from_slice(&attributes.bits().to_be_bytes());
-        body.extend_from_slice(&0_u16.to_be_bytes());
-        body.extend_from_slice(&data_size.to_be_bytes());
-        body.extend_from_slice(&0_u16.to_be_bytes());
-        response(&body)
-    }
-
-    fn response(body: &[u8]) -> Vec<u8> {
-        test_response_frame(TpmSt::NoSessions, 0, body)
-    }
-
-    fn error_response(response_code: u32) -> Vec<u8> {
-        test_response_frame(TpmSt::NoSessions, response_code, &[])
-    }
-
-    fn fake_transport(certificate: Vec<u8>) -> FakeTransport {
-        FakeTransport {
-            certificate,
-            nv_attributes: TpmaNv::AUTHREAD | TpmaNv::NO_DA,
-            commands: Vec::new(),
-            indexes: Vec::new(),
-            reads: Vec::new(),
-            public_error_codes: VecDeque::new(),
-            read_error_codes: VecDeque::new(),
-            transport_error: None,
-        }
-    }
-
-    fn session_response(parameters: &[u8]) -> Vec<u8> {
-        let parameter_size = u32::try_from(parameters.len()).expect("TPM test response size");
-        let mut body = Vec::with_capacity(4 + parameters.len() + 5);
-        body.extend_from_slice(&parameter_size.to_be_bytes());
-        body.extend_from_slice(parameters);
-        body.extend_from_slice(&[0; 5]);
-        test_response_frame(TpmSt::Sessions, 0, &body)
-    }
-
-    #[test]
-    fn test_read_nv_certificate_chunks_at_nv_buffer_max() {
-        let certificate: Vec<_> = (0..1100).map(|byte| (byte % 251) as u8).collect();
-        let mut transport = fake_transport(certificate.clone());
-        let result =
-            read_nv_certificate(&mut transport, INDEX, Some(512)).expect("read the NV certificate");
-        assert_eq!(result, Some(certificate));
-        assert_eq!(
-            transport.commands,
-            [
-                TpmCc::NvReadPublic.value(),
-                TpmCc::NvRead.value(),
-                TpmCc::NvRead.value(),
-                TpmCc::NvRead.value(),
-            ]
-        );
-        assert_eq!(transport.reads, [(512, 0), (512, 512), (76, 1024)]);
-    }
-
-    #[test]
-    fn test_nv_read_skips_indexes_without_authread_and_no_da() {
-        for attributes in [TpmaNv::AUTHREAD, TpmaNv::NO_DA, TpmaNv::empty()] {
-            let mut transport = fake_transport(vec![1, 2, 3, 4]);
-            transport.nv_attributes = attributes;
-            assert_eq!(
-                read_nv_certificate(&mut transport, INDEX, Some(512)),
-                Ok(None)
-            );
-            assert_eq!(transport.commands, [TpmCc::NvReadPublic.value()]);
-            assert!(transport.reads.is_empty());
-        }
-    }
-
-    #[test]
-    fn test_read_nv_certificate_rejects_missing_or_zero_nv_buffer_max() {
-        for nv_buffer_max in [None, Some(0), Some(MIN_NV_BUFFER_MAX - 1)] {
-            let mut transport = fake_transport(vec![0; 8]);
-            assert_eq!(
-                read_nv_certificate(&mut transport, INDEX, nv_buffer_max),
-                Err(DeviceIdentityError::BackendFailure)
-            );
-            assert_eq!(transport.commands, [TpmCc::NvReadPublic.value()]);
-            assert!(transport.reads.is_empty());
-        }
-    }
-
-    #[test]
-    fn test_read_nv_certificate_accepts_minimum_nv_buffer_max() {
-        let certificate = vec![1, 2, 3, 4];
-        let mut transport = fake_transport(certificate.clone());
-
-        assert_eq!(
-            read_nv_certificate(&mut transport, INDEX, Some(MIN_NV_BUFFER_MAX)),
-            Ok(Some(certificate))
-        );
-        assert_eq!(transport.reads, [(4, 0)]);
-    }
-
-    #[test]
-    fn test_unreadable_nv_certificate_errors_are_absent() {
-        let mut public_transport = fake_transport(vec![1, 2, 3, 4]);
-        public_transport.public_error_codes = VecDeque::from([Some(0x0000_018b)]);
-        assert_eq!(
-            read_nv_certificate(&mut public_transport, INDEX, Some(512)),
-            Ok(None)
-        );
-        assert_eq!(public_transport.commands, [TpmCc::NvReadPublic.value()]);
-
-        for response_code in [0x0000_0148, 0x0000_0149, 0x0000_014a, 0x0000_098e] {
-            let mut read_transport = fake_transport(vec![1, 2, 3, 4]);
-            read_transport.read_error_codes = VecDeque::from([Some(response_code)]);
-            assert_eq!(
-                read_nv_certificate(&mut read_transport, INDEX, Some(512)),
-                Ok(None),
-                "response code {response_code:#010x}"
-            );
-            assert_eq!(
-                read_transport.commands,
-                [TpmCc::NvReadPublic.value(), TpmCc::NvRead.value()]
-            );
-        }
-    }
-
-    #[test]
-    fn test_unreadable_ecc_certificate_falls_back_to_rsa() {
-        let certificate = vec![1, 2, 3, 4];
-        let mut transport = fake_transport(certificate.clone());
-        transport.read_error_codes = VecDeque::from([Some(0x0000_014a), None]);
-
-        let (profile, certificates) =
-            select_profile(&mut transport, Some(512), Vec::new).expect("select RSA EK");
-
-        assert!(matches!(profile, Profile::Rsa2048));
-        assert_eq!(certificates, [certificate]);
-        assert_eq!(
-            transport.indexes,
-            [
-                ECC_EK_CERTIFICATE_INDEX,
-                ECC_EK_CERTIFICATE_INDEX,
-                RSA_EK_CERTIFICATE_INDEX,
-                RSA_EK_CERTIFICATE_INDEX
-            ]
-        );
-    }
-
-    #[test]
-    fn test_unreadable_ek_certificates_fall_back_to_empty_ecc_chain() {
-        let mut transport = fake_transport(vec![1, 2, 3, 4]);
-        transport.public_error_codes = VecDeque::from([Some(0x0000_018b), Some(0x0000_018b)]);
-
-        let (profile, certificates) =
-            select_profile(&mut transport, Some(512), Vec::new).expect("select empty ECC EK");
-
-        assert!(matches!(profile, Profile::EccP256));
-        assert!(certificates.is_empty());
-        assert_eq!(
-            transport.indexes,
-            [ECC_EK_CERTIFICATE_INDEX, RSA_EK_CERTIFICATE_INDEX]
-        );
-    }
-
-    #[test]
-    fn test_nv_certificate_propagates_temporary_and_transport_errors() {
-        let mut temporary_tpm_error = fake_transport(vec![1, 2, 3, 4]);
-        temporary_tpm_error.public_error_codes = VecDeque::from([Some(0x0000_0922)]);
-        assert_eq!(
-            read_nv_certificate(&mut temporary_tpm_error, INDEX, Some(512)),
-            Err(DeviceIdentityError::TemporarilyUnavailable)
-        );
-
-        let mut general_tpm_error = fake_transport(vec![1, 2, 3, 4]);
-        general_tpm_error.read_error_codes = VecDeque::from([Some(0x0000_0101)]);
-        assert_eq!(
-            read_nv_certificate(&mut general_tpm_error, INDEX, Some(512)),
-            Err(DeviceIdentityError::BackendFailure)
-        );
-
-        let mut public_auth_error = fake_transport(vec![1, 2, 3, 4]);
-        public_auth_error.public_error_codes = VecDeque::from([Some(0x0000_098e)]);
-        assert_eq!(
-            read_nv_certificate(&mut public_auth_error, INDEX, Some(512)),
-            Err(DeviceIdentityError::PermissionDenied)
-        );
-
-        let mut transport_error = fake_transport(vec![1, 2, 3, 4]);
-        transport_error.transport_error = Some(DeviceIdentityError::BackendFailure);
-        assert_eq!(
-            read_nv_certificate(&mut transport_error, INDEX, Some(512)),
-            Err(DeviceIdentityError::BackendFailure)
-        );
-    }
-}
-#[cfg(test)]
-mod cache_tests {
-    use super::*;
-
-    #[test]
-    fn test_ignores_unparseable_cached_certificates() {
-        let certificates = vec![vec![1, 2, 3]];
-        for profile in [Profile::EccP256, Profile::Rsa2048] {
-            assert!(find_profile_certificates(&certificates, profile).is_empty());
-        }
-    }
-}
+mod nv_read_tests;
 
 #[cfg(test)]
-mod template_tests {
-    use super::*;
+mod cache_tests;
 
-    #[test]
-    fn test_decode_stored_template_accepts_default_ek_templates() {
-        for profile in [Profile::EccP256, Profile::Rsa2048] {
-            let template = ek_template(profile).expect("build default EK template");
-            let bytes = marshal(&template).expect("marshal default EK template");
-            assert!(decode_stored_template(&bytes).is_ok());
-        }
-    }
-
-    #[test]
-    fn test_decode_stored_template_rejects_changed_template() {
-        let mut template = ek_template(Profile::EccP256).expect("build default ECC EK template");
-        template.name_alg = TpmAlgId::Null;
-        let bytes = marshal(&template).expect("marshal changed EK template");
-
-        assert_eq!(
-            decode_stored_template(&bytes).map(|_| ()),
-            Err(DeviceIdentityError::IdentityLost)
-        );
-    }
-}
+#[cfg(test)]
+mod template_tests;

@@ -3,6 +3,9 @@
 
 use thiserror::Error;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod ek_chain;
+
 #[cfg(target_os = "linux")]
 #[path = "backend/linux/mod.rs"]
 mod backend;
