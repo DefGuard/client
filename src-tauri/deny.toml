@@ -154,6 +154,9 @@ exceptions = [
     ], crate = "defguard-client-fido2" },
     { allow = [
         "LicenseRef-Proprietary",
+    ], crate = "defguard-client-device-verification" },
+    { allow = [
+        "LicenseRef-Proprietary",
     ], crate = "defguard-client-device-attestation" },
     { allow = [
         "LicenseRef-Proprietary",
