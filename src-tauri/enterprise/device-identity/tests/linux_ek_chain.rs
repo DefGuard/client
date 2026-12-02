@@ -248,7 +248,7 @@ async fn check_chain(dir: &Path) {
         )
     })
     .unwrap();
-    assert_eq!(read_chain().await, [leaf.clone()]);
+    assert_eq!(read_chain().await.as_slice(), std::slice::from_ref(&leaf));
 
     // Reprovision each index with non-empty authorization and DA protection.
     // A buggy read with empty authorization would change the hardware counter.
@@ -265,7 +265,7 @@ async fn check_chain(dir: &Path) {
     ctx.execute_with_nullauth_session(|ctx| ctx.nv_undefine_space(Provision::Owner, last))
         .unwrap();
     provision(&mut ctx, SECOND_FRAGMENT, tail, Some(auth()));
-    assert_eq!(read_chain().await, [leaf.clone()]);
+    assert_eq!(read_chain().await.as_slice(), std::slice::from_ref(&leaf));
     assert_eq!(counter(), before, "issuer read changed the DA counter");
 
     ctx.execute_with_nullauth_session(|ctx| ctx.nv_undefine_space(Provision::Owner, leaf_index))
