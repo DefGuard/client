@@ -23,7 +23,7 @@ use tss_esapi::{
     Context,
 };
 
-const TEST_NAME: &str = "returns_all_ek_certificates_from_nv";
+const TEST_NAME: &str = "test_returns_all_ek_certificates_from_nv";
 const FIXTURE_DIR: &str = "DEFGUARD_EK_CHAIN_TEST_DIR";
 const EK_CERT: u32 = 0x01C0_000A;
 const FIRST_FRAGMENT: u32 = 0x01C0_0100;
@@ -41,7 +41,7 @@ impl Drop for Emulator {
 
 #[tokio::test]
 #[ignore = "Requires swtpm, the swtpm TCTI, and OpenSSL CLI"]
-async fn returns_all_ek_certificates_from_nv() {
+async fn test_returns_all_ek_certificates_from_nv() {
     // Use a child process to set TSS2_TCTI before the public API reads it. The
     // parent never changes process-wide settings or uses the system TPM.
     if let Some(dir) = env::var_os(FIXTURE_DIR) {
