@@ -384,6 +384,9 @@ fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
             .unwrap()
             .certificate_chain_der
     };
+    // The EK leaf uses one 512-byte read. The first issuer read requests retry.
+    let retry = TpmRcBase::Retry.value();
+    transport.read_error_codes = VecDeque::from([None, Some(retry)]);
     assert_eq!(
         read(&mut transport),
         [LEAF.to_vec(), ISSUER.to_vec(), second]
@@ -393,6 +396,21 @@ fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
         [CHAIN_FIRST, CHAIN_FIRST + 1, CHAIN_FIRST + 3]
     );
     assert!(!transport.indexes.contains(&(CHAIN_LAST + 1)));
+
+    // The chain is optional, but retries must be bounded and must not apply to lockout.
+    for (code, failures, expected_attempts) in [(retry, 4, 3), (TpmRcBase::Lockout.value(), 1, 1)] {
+        transport.read_error_codes = [None]
+            .into_iter()
+            .chain(std::iter::repeat_n(Some(code), failures))
+            .collect();
+        let pending = transport.read_error_codes.len();
+        assert_eq!(read(&mut transport), [LEAF.to_vec()]);
+        assert_eq!(
+            pending - transport.read_error_codes.len(),
+            1 + expected_attempts
+        );
+    }
+    transport.read_error_codes.clear();
 
     // Make the first index a complete DER certificate so it would be usable
     // if the reader returned the prefix after the second index failed.

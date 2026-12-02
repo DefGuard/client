@@ -14,8 +14,8 @@ use tracing::{debug, warn};
 use super::tpm_error;
 use crate::{
     ek_chain::{
-        certificate_chain, read_chain_fragments, ChainFragments, CHAIN_FIRST, CHAIN_LAST,
-        MAX_CERTIFICATE_BYTES,
+        certificate_chain, read_chain_fragments, ChainFragments, ChainReadError, CHAIN_FIRST,
+        CHAIN_LAST, MAX_CERTIFICATE_BYTES,
     },
     DeviceIdentityError, TpmEndorsementKey,
 };
@@ -158,30 +158,42 @@ pub(super) fn certificate_matches(
     Ok(certificate.tbs_certificate.subject_public_key_info == public)
 }
 
+// ESAPI already resubmits these TPM responses. Keep the final reason for the
+// fallback instead of retrying another round at the application layer.
+fn nv_error(error: Error) -> DeviceIdentityError {
+    if matches!(&error, Error::Tss2Error(code) if matches!(code.kind(), Some(
+        Tss2ResponseCodeKind::Retry | Tss2ResponseCodeKind::Yielded | Tss2ResponseCodeKind::Testing
+    ))) {
+        DeviceIdentityError::TemporarilyUnavailable
+    } else {
+        tpm_error(error)
+    }
+}
+
 /// Enumerates the NV index handles in the TCG issuer-chain range, allowing gaps.
-fn ek_chain_indices(context: &mut Context) -> Option<Vec<NvIndexTpmHandle>> {
+fn ek_chain_indices(context: &mut Context) -> Result<Vec<NvIndexTpmHandle>, Error> {
     let mut indices = Vec::new();
     let mut next = CHAIN_FIRST;
     while next <= CHAIN_LAST {
         // Start enumeration at the chain range and follow the TPM's pagination.
         // Indices can have gaps, and certificates can cross index boundaries.
-        let (CapabilityData::Handles(handles), more) = context
-            .execute_without_session(|ctx| ctx.get_capability(CapabilityType::Handles, next, 256))
-            .ok()?
+        let (CapabilityData::Handles(handles), more) = context.execute_without_session(|ctx| {
+            ctx.get_capability(CapabilityType::Handles, next, 256)
+        })?
         else {
-            return None;
+            return Err(Error::WrapperError(WrapperErrorKind::WrongValueFromTpm));
         };
         let first = next;
         for &handle in handles.iter() {
             let index = u32::from(handle);
             if index > CHAIN_LAST {
-                return Some(indices);
+                return Ok(indices);
             }
             if index < next {
-                return None;
+                return Err(Error::WrapperError(WrapperErrorKind::WrongValueFromTpm));
             }
             let TpmHandle::NvIndex(nv_index_handle) = handle else {
-                return None;
+                return Err(Error::WrapperError(WrapperErrorKind::WrongValueFromTpm));
             };
             indices.push(nv_index_handle);
             next = index + 1;
@@ -190,10 +202,10 @@ fn ek_chain_indices(context: &mut Context) -> Option<Vec<NvIndexTpmHandle>> {
             break;
         }
         if next == first {
-            return None;
+            return Err(Error::WrapperError(WrapperErrorKind::WrongValueFromTpm));
         }
     }
-    Some(indices)
+    Ok(indices)
 }
 
 /// Returns the template, public key, and available certificates for a transient EK.
@@ -224,9 +236,10 @@ pub(super) fn read(context: &mut Context) -> Result<TpmEndorsementKey, DeviceIde
                 return Err(DeviceIdentityError::Unsupported);
             }
             certificate_chain(certificate, || {
-                let indices = ek_chain_indices(context)?;
+                let indices = ek_chain_indices(context)
+                    .map_err(|error| ChainReadError::Enumeration(nv_error(error)))?;
                 read_chain_fragments(indices, |index, budget| {
-                    read_nv_prefix(context, index, budget).ok().flatten()
+                    read_nv_prefix(context, index, budget).map_err(nv_error)
                 })
             })
         }

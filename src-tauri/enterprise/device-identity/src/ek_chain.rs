@@ -6,6 +6,8 @@ use x509_parser::{
     nom, parse_x509_certificate,
 };
 
+use crate::DeviceIdentityError;
+
 // TCG EK Credential Profile reserves this range for the optional issuer chain.
 pub(crate) const CHAIN_FIRST: u32 = 0x01C0_0100;
 pub(crate) const CHAIN_LAST: u32 = 0x01C0_01FF;
@@ -21,24 +23,33 @@ pub(crate) struct ChainFragments {
     pub(crate) truncated: bool,
 }
 
+#[derive(Debug)]
+pub(crate) enum ChainReadError {
+    Enumeration(DeviceIdentityError),
+    Fragment(DeviceIdentityError),
+    UnreadableIndex,
+}
+
 /// Joins ordered NV fragments before parsing because a certificate can span indices.
 /// Keeps the prefix at the read limit, but discards it if any listed index is unreadable.
 pub(crate) fn read_chain_fragments<I>(
     indices: impl IntoIterator<Item = I>,
-    mut read_prefix: impl FnMut(I, usize) -> Option<ChainFragments>,
-) -> Option<ChainFragments> {
+    mut read_prefix: impl FnMut(I, usize) -> Result<Option<ChainFragments>, DeviceIdentityError>,
+) -> Result<ChainFragments, ChainReadError> {
     let mut bytes = Vec::new();
     for index in indices {
-        let fragment = read_prefix(index, MAX_NV_CHAIN_BYTES - bytes.len())?;
+        let fragment = read_prefix(index, MAX_NV_CHAIN_BYTES - bytes.len())
+            .map_err(ChainReadError::Fragment)?
+            .ok_or(ChainReadError::UnreadableIndex)?;
         bytes.extend(fragment.bytes);
         if fragment.truncated {
-            return Some(ChainFragments {
+            return Ok(ChainFragments {
                 bytes,
                 truncated: true,
             });
         }
     }
-    Some(ChainFragments {
+    Ok(ChainFragments {
         bytes,
         truncated: false,
     })
@@ -48,13 +59,24 @@ pub(crate) fn read_chain_fragments<I>(
 /// If NV cannot be read or contains malformed DER, returns only the EK certificate.
 pub(crate) fn certificate_chain(
     leaf: Vec<u8>,
-    read_fragments: impl FnOnce() -> Option<ChainFragments>,
+    read_fragments: impl FnOnce() -> Result<ChainFragments, ChainReadError>,
 ) -> Vec<Vec<u8>> {
     debug!("Reading optional TPM EK issuer certificates from NV");
     let mut chain = vec![leaf];
-    let Some(fragments) = read_fragments() else {
-        warn!("Using only the TPM EK certificate: could not read optional NV chain");
-        return chain;
+    let fragments = match read_fragments() {
+        Ok(fragments) => fragments,
+        Err(ChainReadError::UnreadableIndex) => {
+            warn!("Using only the TPM EK certificate: an optional NV index is unreadable");
+            return chain;
+        }
+        Err(ChainReadError::Enumeration(error)) => {
+            warn!(%error, "Using only the TPM EK certificate: could not enumerate optional NV indices");
+            return chain;
+        }
+        Err(ChainReadError::Fragment(error)) => {
+            warn!(%error, "Using only the TPM EK certificate: failed to read an optional NV fragment");
+            return chain;
+        }
     };
     let Some((candidates, skipped)) = parse_chain(&chain[0], &fragments) else {
         warn!("Using only the TPM EK certificate: malformed optional NV chain");

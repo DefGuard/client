@@ -32,7 +32,10 @@ use super::{
     send_with_sessions_and_tpm_error, with_primary, Transport,
 };
 use crate::{
-    ek_chain::{certificate_chain, read_chain_fragments, ChainFragments, MAX_CERTIFICATE_BYTES},
+    ek_chain::{
+        certificate_chain, read_chain_fragments, ChainFragments, ChainReadError,
+        MAX_CERTIFICATE_BYTES,
+    },
     DeviceIdentityError, TpmEndorsementKey,
 };
 
@@ -100,11 +103,11 @@ pub(super) fn read(
             return Err(DeviceIdentityError::Unsupported);
         }
         certificate_chain(leaf, || {
-            let indices = raw_capabilities::ek_chain_indices(transport).ok()?;
+            let mut transport = NvChainTransport(transport);
+            let indices = raw_capabilities::ek_chain_indices(&mut transport)
+                .map_err(ChainReadError::Enumeration)?;
             read_chain_fragments(indices, |index, budget| {
-                read_nv_prefix(transport, index, nv_buffer_max, budget)
-                    .ok()
-                    .flatten()
+                read_nv_prefix(&mut transport, index, nv_buffer_max, budget)
             })
         })
     };
@@ -163,6 +166,30 @@ fn select_profile(
         }
     }
     Ok((Profile::EccP256, Vec::new()))
+}
+
+/// Retries only commands issued while collecting optional NV fragments.
+struct NvChainTransport<'a, T>(&'a mut T);
+
+impl<T: Transport> Transport for NvChainTransport<'_, T> {
+    fn submit(&mut self, command: &[u8]) -> Result<Vec<u8>, DeviceIdentityError> {
+        const MAX_RETRIES: usize = 2;
+        for _ in 0..MAX_RETRIES {
+            let response = self.0.submit(command)?;
+            let (_, code) = super::checked_response_code(&response)?;
+            // Retry an explicit TPM resubmission request, never transport
+            // failures or authorization errors (including TPM lockout).
+            if !matches!(code, TpmRc::Warn(TpmRcBase::Retry | TpmRcBase::Yielded)) {
+                return Ok(response);
+            }
+            debug!(
+                ?code,
+                "Retrying TPM command while reading optional EK chain"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.0.submit(command)
+    }
 }
 
 fn read_nv_certificate(
