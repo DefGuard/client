@@ -1,7 +1,7 @@
 use super::{parse_chain, ChainFragments, MAX_CERTIFICATES};
 
-const LEAF: &[u8] = include_bytes!("../../../../tests/fixtures/ek-ecc.der");
-const CANDIDATE: &[u8] = include_bytes!("../../../../tests/fixtures/ek-rsa.der");
+const LEAF: &[u8] = include_bytes!("../../tests/fixtures/ek-ecc.der");
+const CANDIDATE: &[u8] = include_bytes!("../../tests/fixtures/ek-rsa.der");
 
 #[test]
 fn test_keeps_candidates_up_to_the_certificate_limit() {

@@ -191,6 +191,22 @@ fn read_page<T>(
     })
 }
 
+/// Enumerates only the TCG EK issuer indices, even if a page includes other handles.
+pub(super) fn ek_chain_indices(
+    transport: &mut impl Transport,
+) -> Result<Vec<u32>, DeviceIdentityError> {
+    use crate::ek_chain::{CHAIN_FIRST, CHAIN_LAST};
+
+    read_pages(
+        transport,
+        TpmCap::Handles,
+        CHAIN_FIRST,
+        |reader| reader.u32(),
+        |index| *index,
+        Some(CHAIN_LAST - CHAIN_FIRST + 1),
+    )
+}
+
 fn parse_property(reader: &mut Reader<'_>) -> Result<TpmProperty, DeviceIdentityError> {
     Ok(TpmProperty {
         id: reader.u32()?,

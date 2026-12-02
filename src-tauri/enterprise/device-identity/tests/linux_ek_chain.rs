@@ -13,13 +13,14 @@ use picky_asn1_x509::SubjectPublicKeyInfo;
 use tss_esapi::{
     abstraction::{ek, AsymmetricAlgorithmSelection},
     attributes::NvIndexAttributes,
+    constants::PropertyTag,
     handles::KeyHandle,
     interface_types::{
         algorithm::HashingAlgorithm,
         ecc::EccCurve,
         resource_handles::{NvAuth, Provision},
     },
-    structures::NvPublic,
+    structures::{Auth, NvPublic},
     Context,
 };
 
@@ -229,10 +230,10 @@ async fn check_chain(dir: &Path) {
     let outside = fs::read(dir.join("root.der")).unwrap();
     let chain = [&second[..], &first[..]].concat();
     let (head, tail) = chain.split_at(second.len() / 2);
-    provision(&mut ctx, EK_CERT, &leaf);
-    provision(&mut ctx, FIRST_FRAGMENT, head);
-    let last = provision(&mut ctx, SECOND_FRAGMENT, tail);
-    provision(&mut ctx, OUTSIDE_CHAIN, &outside);
+    let leaf_index = provision(&mut ctx, EK_CERT, &leaf, None);
+    provision(&mut ctx, FIRST_FRAGMENT, head, None);
+    let last = provision(&mut ctx, SECOND_FRAGMENT, tail, None);
+    provision(&mut ctx, OUTSIDE_CHAIN, &outside, None);
 
     let second_certificate_offset = u16::try_from(second.len() - head.len()).unwrap();
     assert_eq!(read_chain().await, [leaf.clone(), second, first]);
@@ -247,13 +248,47 @@ async fn check_chain(dir: &Path) {
         )
     })
     .unwrap();
-    assert_eq!(read_chain().await, [leaf]);
+    assert_eq!(read_chain().await.as_slice(), std::slice::from_ref(&leaf));
+
+    // Reprovision each index with non-empty authorization and DA protection.
+    // A buggy read with empty authorization would change the hardware counter.
+    let counter = || {
+        // Use a fresh ESAPI context so property caching cannot hide an increment.
+        Context::new(tcti.parse().unwrap())
+            .unwrap()
+            .get_tpm_property(PropertyTag::LockoutCounter)
+            .unwrap()
+            .unwrap()
+    };
+    let before = counter();
+    let auth = || Auth::try_from(b"fixture-nv-password".as_slice()).unwrap();
+    ctx.execute_with_nullauth_session(|ctx| ctx.nv_undefine_space(Provision::Owner, last))
+        .unwrap();
+    provision(&mut ctx, SECOND_FRAGMENT, tail, Some(auth()));
+    assert_eq!(read_chain().await.as_slice(), std::slice::from_ref(&leaf));
+    assert_eq!(counter(), before, "issuer read changed the DA counter");
+
+    ctx.execute_with_nullauth_session(|ctx| ctx.nv_undefine_space(Provision::Owner, leaf_index))
+        .unwrap();
+    provision(&mut ctx, EK_CERT, &leaf, Some(auth()));
+    assert!(read_chain().await.is_empty());
+    assert_eq!(
+        counter(),
+        before,
+        "EK certificate read changed the DA counter"
+    );
 }
 
-fn provision(ctx: &mut Context, index: u32, bytes: &[u8]) -> tss_esapi::handles::NvIndexHandle {
+fn provision(
+    ctx: &mut Context,
+    index: u32,
+    bytes: &[u8],
+    auth: Option<Auth>,
+) -> tss_esapi::handles::NvIndexHandle {
     let attributes = NvIndexAttributes::builder()
         .with_owner_write(true)
         .with_auth_read(true)
+        .with_no_da(auth.is_none())
         .build()
         .unwrap();
     let public = NvPublic::builder()
@@ -264,7 +299,7 @@ fn provision(ctx: &mut Context, index: u32, bytes: &[u8]) -> tss_esapi::handles:
         .build()
         .unwrap();
     ctx.execute_with_nullauth_session(|ctx| {
-        let handle = ctx.nv_define_space(Provision::Owner, None, public)?;
+        let handle = ctx.nv_define_space(Provision::Owner, auth, public)?;
         for (i, chunk) in bytes.chunks(256).enumerate() {
             ctx.nv_write(
                 NvAuth::Owner,
