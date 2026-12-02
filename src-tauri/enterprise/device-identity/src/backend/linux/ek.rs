@@ -11,7 +11,11 @@ use tss_esapi::{
     Context, Error,
 };
 
-use x509_parser::parse_x509_certificate;
+use tracing::{debug, warn};
+use x509_parser::{
+    asn1_rs::{Any, FromDer},
+    nom, parse_x509_certificate,
+};
 
 use super::tpm_error;
 use crate::{DeviceIdentityError, TpmEndorsementKey};
@@ -58,28 +62,48 @@ const MAX_CERTIFICATES: usize = 8;
 const MAX_CERTIFICATE_BYTES: usize = 32 * 1024;
 const MAX_CHAIN_BYTES: usize = 128 * 1024;
 
-/// Returns the EK certificate first, followed by any issuer candidates from TPM NV.
-///
-/// If the optional chain cannot be read or parsed within the limits, returns only
-/// the EK certificate so Core can still try its bundled issuers.
+// Allow room for duplicates and candidates that will not fit the wire budget.
+const MAX_NV_CHAIN_BYTES: usize = 2 * MAX_CHAIN_BYTES;
+
+struct ChainFragments {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+/// Returns the EK certificate first, followed by the issuer candidates that fit.
+/// If NV cannot be read or contains malformed DER, returns only the EK certificate.
 fn certificate_chain(context: &mut Context, leaf: Vec<u8>) -> Vec<Vec<u8>> {
+    debug!("Reading optional TPM EK issuer certificates from NV");
     let mut chain = vec![leaf];
-    let budget = MAX_CHAIN_BYTES.saturating_sub(chain[0].len());
-    // The issuer chain is optional. If any fragment is unreadable or malformed,
-    // keep the EK certificate so Core can still try its bundled issuers.
-    if let Some(candidates) =
-        read_chain_fragments(context, budget).and_then(|bytes| parse_chain(&chain[0], &bytes))
-    {
-        chain.extend(candidates);
+    let Some(fragments) = read_chain_fragments(context) else {
+        warn!("Using only the TPM EK certificate: could not read optional NV chain");
+        return chain;
+    };
+    let Some((candidates, skipped)) = parse_chain(&chain[0], &fragments) else {
+        warn!("Using only the TPM EK certificate: malformed optional NV chain");
+        return chain;
+    };
+    if fragments.truncated || skipped > 0 {
+        warn!(
+            nv_read_limit_reached = fragments.truncated,
+            skipped_candidates = skipped,
+            retained_candidates = candidates.len(),
+            "Optional TPM EK chain exceeded collection limits"
+        );
     }
+    debug!(
+        retained_candidates = candidates.len(),
+        "Collected TPM EK issuer certificates"
+    );
+    chain.extend(candidates);
     chain
 }
 
 /// Joins the contents of the TCG issuer-chain NV indices in index order.
 ///
-/// Gaps are allowed. The byte budget excludes the EK certificate. Returns `None`
-/// if enumeration or reading fails, or if the fragments exceed the budget.
-fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>> {
+/// Gaps are allowed. At the read limit, keeps the prefix even if it ends in the
+/// middle of an index. Returns `None` if enumeration or reading fails.
+fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
     let mut bytes = Vec::new();
     let mut next = CHAIN_FIRST;
     while next <= CHAIN_LAST {
@@ -95,7 +119,10 @@ fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>>
         for &handle in handles.iter() {
             let index = u32::from(handle);
             if index > CHAIN_LAST {
-                return Some(bytes);
+                return Some(ChainFragments {
+                    bytes,
+                    truncated: false,
+                });
             }
             if index < next {
                 return None;
@@ -103,21 +130,24 @@ fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>>
             let TpmHandle::NvIndex(nv_index_handle) = handle else {
                 return None;
             };
-            context
-                .execute_with_nullauth_session(|ctx| -> tss_esapi::Result<bool> {
+            let truncated = context
+                .execute_with_nullauth_session(|ctx| -> tss_esapi::Result<Option<bool>> {
                     let auth = ctx.execute_without_session(|ctx| ctx.tr_from_tpm_public(handle))?;
-                    let mut reader = NvOpenOptions::ExistingIndex {
+                    let reader = NvOpenOptions::ExistingIndex {
                         nv_index_handle,
                         auth_handle: NvAuth::NvIndex(auth.into()),
                     }
                     .open(ctx)?;
-                    if reader.size() > budget - bytes.len() {
-                        return Ok(false);
-                    }
-                    Ok(reader.read_to_end(&mut bytes).is_ok())
+                    let remaining = MAX_NV_CHAIN_BYTES - bytes.len();
+                    let to_read = reader.size().min(remaining);
+                    let truncated = to_read < reader.size();
+                    let read = reader.take(to_read as u64).read_to_end(&mut bytes);
+                    Ok((read.ok() == Some(to_read)).then_some(truncated))
                 })
-                .ok()?
-                .then_some(())?;
+                .ok()??;
+            if truncated {
+                return Some(ChainFragments { bytes, truncated });
+            }
             next = index + 1;
         }
         if !more {
@@ -127,31 +157,50 @@ fn read_chain_fragments(context: &mut Context, budget: usize) -> Option<Vec<u8>>
             return None;
         }
     }
-    Some(bytes)
+    Some(ChainFragments {
+        bytes,
+        truncated: false,
+    })
 }
 
-/// Splits concatenated DER into distinct issuer candidates, excluding the EK certificate.
-///
-/// Preserves the original bytes and order. Returns `None` for malformed DER or if
-/// the certificate size or count limit is exceeded. Does not verify the chain.
-fn parse_chain(leaf: &[u8], mut bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+/// Packs complete, distinct issuer candidates in NV order within Core's limits.
+/// Malformed DER invalidates the optional chain even after the output is full.
+fn parse_chain(leaf: &[u8], fragments: &ChainFragments) -> Option<(Vec<Vec<u8>>, usize)> {
+    let mut bytes = fragments.bytes.as_slice();
     let mut chain = Vec::<Vec<u8>>::new();
-    // Keep the original DER. Re-encoding a certificate could change signed bytes.
+    let mut remaining = MAX_CHAIN_BYTES.saturating_sub(leaf.len());
+    let mut skipped = 0;
     while !bytes.is_empty() {
-        let (rest, _) = parse_x509_certificate(bytes).ok()?;
-        let der = &bytes[..bytes.len() - rest.len()];
-        if der.len() > MAX_CERTIFICATE_BYTES {
-            return None;
-        }
-        if der != leaf && !chain.iter().any(|candidate| candidate.as_slice() == der) {
-            if chain.len() == MAX_CERTIFICATES - 1 {
-                return None;
+        // Only a truncated outer DER sequence can be ignored at the read limit.
+        // An invalid certificate in a complete sequence still invalidates the chain.
+        let rest = match parse_x509_certificate(bytes) {
+            Ok((rest, _)) => rest,
+            Err(_)
+                if fragments.truncated
+                    && bytes[0] == 0x30
+                    && matches!(Any::from_der(bytes), Err(nom::Err::Incomplete(_))) =>
+            {
+                break
             }
-            chain.push(der.to_vec());
-        }
+            Err(_) => return None,
+        };
+        let der = &bytes[..bytes.len() - rest.len()];
         bytes = rest;
+        if der == leaf || chain.iter().any(|candidate| candidate.as_slice() == der) {
+            continue;
+        }
+        if chain.len() == MAX_CERTIFICATES - 1
+            || der.len() > MAX_CERTIFICATE_BYTES
+            || der.len() > remaining
+        {
+            skipped += 1;
+            continue;
+        }
+        // Keep the original DER to preserve the signed bytes.
+        remaining -= der.len();
+        chain.push(der.to_vec());
     }
-    Some(chain)
+    Some((chain, skipped))
 }
 
 /// Returns the template, public key, and available certificates for a transient EK.
@@ -174,6 +223,10 @@ pub(super) fn read(context: &mut Context) -> Result<TpmEndorsementKey, DeviceIde
         .map_err(tpm_error)?;
     let certificate_chain_der = match certificate {
         Some(certificate) => {
+            if certificate.len() > MAX_CERTIFICATE_BYTES {
+                warn!("TPM EK certificate exceeds the per-certificate size limit");
+                return Err(DeviceIdentityError::Unsupported);
+            }
             if !certificate_matches(&public, &certificate)? {
                 return Err(DeviceIdentityError::Unsupported);
             }
@@ -190,25 +243,42 @@ pub(super) fn read(context: &mut Context) -> Result<TpmEndorsementKey, DeviceIde
 
 #[cfg(test)]
 mod tests {
-    use super::parse_chain;
+    use super::{parse_chain, ChainFragments, MAX_CERTIFICATES};
 
     const LEAF: &[u8] = include_bytes!("../../../tests/fixtures/ek-ecc.der");
     const CANDIDATE: &[u8] = include_bytes!("../../../tests/fixtures/ek-rsa.der");
 
     #[test]
-    fn parses_certificates_after_joining_nv_fragments() {
-        let first = CANDIDATE[..100].to_vec();
-        let second = [&CANDIDATE[100..], LEAF, CANDIDATE].concat();
-        assert!(parse_chain(LEAF, &first).is_none());
+    fn test_keeps_candidates_up_to_the_certificate_limit() {
+        let candidates: Vec<_> = (0..MAX_CERTIFICATES)
+            .map(|index| {
+                let mut der = CANDIDATE.to_vec();
+                // Distinguish the fixtures by signature bytes. Core verifies signatures.
+                *der.last_mut().unwrap() = index.try_into().unwrap();
+                der
+            })
+            .collect();
+        let fragments = ChainFragments {
+            bytes: [LEAF, &candidates.concat()].concat(),
+            truncated: false,
+        };
         assert_eq!(
-            parse_chain(LEAF, &[first, second].concat()),
-            Some(vec![CANDIDATE.to_vec()])
+            parse_chain(LEAF, &fragments),
+            Some((candidates[..MAX_CERTIFICATES - 1].to_vec(), 1))
         );
     }
 
     #[test]
-    fn rejects_an_incomplete_optional_chain() {
-        assert_eq!(parse_chain(LEAF, &[]), Some(vec![]));
-        assert!(parse_chain(LEAF, &[CANDIDATE, &[0x30]].concat()).is_none());
+    fn test_keeps_complete_candidates_only_if_the_read_limit_cut_the_tail() {
+        let mut fragments = ChainFragments {
+            bytes: [CANDIDATE, &CANDIDATE[..100]].concat(),
+            truncated: true,
+        };
+        assert_eq!(
+            parse_chain(LEAF, &fragments),
+            Some((vec![CANDIDATE.to_vec()], 0))
+        );
+        fragments.truncated = false;
+        assert_eq!(parse_chain(LEAF, &fragments), None);
     }
 }
