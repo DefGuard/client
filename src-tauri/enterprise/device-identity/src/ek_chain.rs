@@ -14,11 +14,34 @@ pub(crate) const MAX_CERTIFICATE_BYTES: usize = 32 * 1024;
 const MAX_CHAIN_BYTES: usize = 128 * 1024;
 
 // Allow room for duplicates and candidates that will not fit the wire budget.
-pub(crate) const MAX_NV_CHAIN_BYTES: usize = 2 * MAX_CHAIN_BYTES;
+const MAX_NV_CHAIN_BYTES: usize = 2 * MAX_CHAIN_BYTES;
 
 pub(crate) struct ChainFragments {
     pub(crate) bytes: Vec<u8>,
     pub(crate) truncated: bool,
+}
+
+/// Joins ordered NV fragments before parsing because a certificate can span indices.
+/// Keeps the prefix at the read limit, but discards it if any listed index is unreadable.
+pub(crate) fn read_chain_fragments<I>(
+    indices: impl IntoIterator<Item = I>,
+    mut read_prefix: impl FnMut(I, usize) -> Option<ChainFragments>,
+) -> Option<ChainFragments> {
+    let mut bytes = Vec::new();
+    for index in indices {
+        let fragment = read_prefix(index, MAX_NV_CHAIN_BYTES - bytes.len())?;
+        bytes.extend(fragment.bytes);
+        if fragment.truncated {
+            return Some(ChainFragments {
+                bytes,
+                truncated: true,
+            });
+        }
+    }
+    Some(ChainFragments {
+        bytes,
+        truncated: false,
+    })
 }
 
 /// Returns the EK certificate first, followed by the issuer candidates that fit.

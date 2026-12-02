@@ -14,8 +14,8 @@ use tracing::{debug, warn};
 use super::tpm_error;
 use crate::{
     ek_chain::{
-        certificate_chain, ChainFragments, CHAIN_FIRST, CHAIN_LAST, MAX_CERTIFICATE_BYTES,
-        MAX_NV_CHAIN_BYTES,
+        certificate_chain, read_chain_fragments, ChainFragments, CHAIN_FIRST, CHAIN_LAST,
+        MAX_CERTIFICATE_BYTES,
     },
     DeviceIdentityError, TpmEndorsementKey,
 };
@@ -158,12 +158,9 @@ pub(super) fn certificate_matches(
     Ok(certificate.tbs_certificate.subject_public_key_info == public)
 }
 
-/// Joins the contents of the TCG issuer-chain NV indices in index order.
-///
-/// Gaps are allowed. At the read limit, keeps the prefix even if it ends in the
-/// middle of an index. Returns `None` if enumeration or reading fails.
-fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
-    let mut bytes = Vec::new();
+/// Enumerates the NV index handles in the TCG issuer-chain range, allowing gaps.
+fn ek_chain_indices(context: &mut Context) -> Option<Vec<NvIndexTpmHandle>> {
+    let mut indices = Vec::new();
     let mut next = CHAIN_FIRST;
     while next <= CHAIN_LAST {
         // Start enumeration at the chain range and follow the TPM's pagination.
@@ -178,10 +175,7 @@ fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
         for &handle in handles.iter() {
             let index = u32::from(handle);
             if index > CHAIN_LAST {
-                return Some(ChainFragments {
-                    bytes,
-                    truncated: false,
-                });
+                return Some(indices);
             }
             if index < next {
                 return None;
@@ -189,17 +183,7 @@ fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
             let TpmHandle::NvIndex(nv_index_handle) = handle else {
                 return None;
             };
-            // A listed but unreadable fragment invalidates the optional chain.
-            let fragment =
-                read_nv_prefix(context, nv_index_handle, MAX_NV_CHAIN_BYTES - bytes.len())
-                    .ok()??;
-            bytes.extend(fragment.bytes);
-            if fragment.truncated {
-                return Some(ChainFragments {
-                    bytes,
-                    truncated: true,
-                });
-            }
+            indices.push(nv_index_handle);
             next = index + 1;
         }
         if !more {
@@ -209,10 +193,7 @@ fn read_chain_fragments(context: &mut Context) -> Option<ChainFragments> {
             return None;
         }
     }
-    Some(ChainFragments {
-        bytes,
-        truncated: false,
-    })
+    Some(indices)
 }
 
 /// Returns the template, public key, and available certificates for a transient EK.
@@ -242,7 +223,12 @@ pub(super) fn read(context: &mut Context) -> Result<TpmEndorsementKey, DeviceIde
             if !certificate_matches(&public, &certificate)? {
                 return Err(DeviceIdentityError::Unsupported);
             }
-            certificate_chain(certificate, || read_chain_fragments(context))
+            certificate_chain(certificate, || {
+                let indices = ek_chain_indices(context)?;
+                read_chain_fragments(indices, |index, budget| {
+                    read_nv_prefix(context, index, budget).ok().flatten()
+                })
+            })
         }
         None => Vec::new(),
     };

@@ -32,7 +32,7 @@ use super::{
     send_with_sessions_and_tpm_error, with_primary, Transport,
 };
 use crate::{
-    ek_chain::{certificate_chain, ChainFragments, MAX_CERTIFICATE_BYTES, MAX_NV_CHAIN_BYTES},
+    ek_chain::{certificate_chain, read_chain_fragments, ChainFragments, MAX_CERTIFICATE_BYTES},
     DeviceIdentityError, TpmEndorsementKey,
 };
 
@@ -99,7 +99,14 @@ pub(super) fn read(
             tracing::warn!("TPM EK certificate exceeds the per-certificate size limit");
             return Err(DeviceIdentityError::Unsupported);
         }
-        certificate_chain(leaf, || read_chain_fragments(transport, nv_buffer_max))
+        certificate_chain(leaf, || {
+            let indices = raw_capabilities::ek_chain_indices(transport).ok()?;
+            read_chain_fragments(indices, |index, budget| {
+                read_nv_prefix(transport, index, nv_buffer_max, budget)
+                    .ok()
+                    .flatten()
+            })
+        })
     };
     Ok(TpmEndorsementKey {
         template: template_bytes,
@@ -156,36 +163,6 @@ fn select_profile(
         }
     }
     Ok((Profile::EccP256, Vec::new()))
-}
-
-/// Joins NV fragments before parsing because a certificate can span indices.
-fn read_chain_fragments(
-    transport: &mut impl Transport,
-    nv_buffer_max: Option<u32>,
-) -> Option<ChainFragments> {
-    let mut bytes = Vec::new();
-    for index in raw_capabilities::ek_chain_indices(transport).ok()? {
-        // A listed but unreadable index could contain part of a certificate.
-        // Discard the optional chain rather than joining bytes across that gap.
-        let fragment = read_nv_prefix(
-            transport,
-            index,
-            nv_buffer_max,
-            MAX_NV_CHAIN_BYTES - bytes.len(),
-        )
-        .ok()??;
-        bytes.extend(fragment.bytes);
-        if fragment.truncated {
-            return Some(ChainFragments {
-                bytes,
-                truncated: true,
-            });
-        }
-    }
-    Some(ChainFragments {
-        bytes,
-        truncated: false,
-    })
 }
 
 fn read_nv_certificate(
