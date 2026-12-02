@@ -101,10 +101,11 @@ using empty index authorization. Both apply the same collection limits and fallb
 
 The Windows EK chain test uses a mock TPM transport and does not require hardware.
 It checks that the backend joins the issuer fragments from the TCG NV range and
-keeps the EK certificate when a fragment is unreadable. Run it on Windows with:
+keeps the EK certificate when a fragment is unreadable. It runs with the regular
+Windows test suite. To run it on its own:
 
 ```powershell
-cargo test -p defguard-client-device-identity --lib --locked test_collects_nv_issuers_across_pages_and_index_boundaries -- --ignored
+cargo test -p defguard-client-device-identity --lib --locked test_collects_nv_issuers_across_pages_and_index_boundaries
 ```
 
 From `src-tauri`, run the hardware tests in an elevated PowerShell:

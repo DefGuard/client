@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use tpm2_protocol::{
-    data::{TpmCap, TpmCc},
+    data::{Tpm2bCreationData, Tpm2bName, Tpm2bPublic, TpmCap, TpmCc, TpmtTkCreation},
     TpmSized,
 };
 
@@ -13,6 +13,7 @@ const INDEX: u32 = ECC_EK_CERTIFICATE_INDEX;
 
 struct FakeTransport {
     certificate: Vec<u8>,
+    ek_public: Option<Tpm2bPublic>,
     chain_indices: BTreeMap<u32, Vec<u8>>,
     capability_requests: Vec<u32>,
     nv_attributes: TpmaNv,
@@ -51,6 +52,32 @@ impl Transport for FakeTransport {
                 body.extend(index.to_be_bytes());
             }
             return Ok(response(&body));
+        }
+        match TpmCc::try_from(command_code).expect("valid TPM command code") {
+            TpmCc::CreatePrimary => {
+                let mut parameters = marshal(self.ek_public.as_ref().unwrap()).unwrap();
+                parameters.extend(marshal(&Tpm2bCreationData::default()).unwrap());
+                parameters.extend(marshal(&Tpm2bDigest::new()).unwrap());
+                parameters.extend(
+                    marshal(&TpmtTkCreation {
+                        tag: TpmSt::Creation,
+                        hierarchy: TpmRh::Endorsement,
+                        digest: Tpm2bDigest::new(),
+                    })
+                    .unwrap(),
+                );
+                parameters.extend(marshal(&Tpm2bName::new()).unwrap());
+                return Ok(session_response_with_handle(&[0x80, 0, 0, 1], &parameters));
+            }
+            TpmCc::ReadPublic => {
+                let mut parameters = marshal(self.ek_public.as_ref().unwrap()).unwrap();
+                let empty_name = marshal(&Tpm2bName::new()).unwrap();
+                parameters.extend(&empty_name);
+                parameters.extend(&empty_name);
+                return Ok(response(&parameters));
+            }
+            TpmCc::FlushContext => return Ok(response(&[])),
+            _ => {}
         }
         let index = u32::from_be_bytes(
             command
@@ -139,6 +166,7 @@ fn error_response(response_code: u32) -> Vec<u8> {
 fn fake_transport(certificate: Vec<u8>) -> FakeTransport {
     FakeTransport {
         certificate,
+        ek_public: None,
         chain_indices: BTreeMap::new(),
         capability_requests: Vec::new(),
         nv_attributes: TpmaNv::AUTHREAD | TpmaNv::NO_DA,
@@ -152,8 +180,13 @@ fn fake_transport(certificate: Vec<u8>) -> FakeTransport {
 }
 
 fn session_response(parameters: &[u8]) -> Vec<u8> {
+    session_response_with_handle(&[], parameters)
+}
+
+fn session_response_with_handle(handle: &[u8], parameters: &[u8]) -> Vec<u8> {
     let parameter_size = u32::try_from(parameters.len()).expect("TPM test response size");
-    let mut body = Vec::with_capacity(4 + parameters.len() + 5);
+    let mut body = Vec::with_capacity(handle.len() + 4 + parameters.len() + 5);
+    body.extend_from_slice(handle);
     body.extend_from_slice(&parameter_size.to_be_bytes());
     body.extend_from_slice(parameters);
     body.extend_from_slice(&[0; 5]);
@@ -313,7 +346,6 @@ fn test_nv_certificate_propagates_temporary_and_transport_errors() {
 }
 
 #[test]
-#[ignore = "Windows EK chain contract is opt-in"]
 fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
     use crate::ek_chain::{CHAIN_FIRST, CHAIN_LAST};
 
@@ -323,13 +355,34 @@ fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
     // Distinguish the fixtures by signature bytes. Core verifies signatures.
     *second.last_mut().unwrap() ^= 1;
     let mut transport = fake_transport(LEAF.to_vec());
+    // Return the certificate's actual public key so ek::read checks the binding.
+    let certificate: Certificate = picky_asn1_der::from_bytes(LEAF).unwrap();
+    let PublicKey::Ec(point) = certificate
+        .tbs_certificate
+        .subject_public_key_info
+        .subject_public_key
+    else {
+        panic!("expected an EC certificate fixture");
+    };
+    let [4, coordinates @ ..] = point.0.as_bytes() else {
+        panic!("expected an uncompressed EC point");
+    };
+    let (x, y) = coordinates.split_at(32);
+    let mut public = ek_template(Profile::EccP256).unwrap();
+    public.unique = TpmuPublicId::Ecc(TpmsEccPoint {
+        x: x.try_into().unwrap(),
+        y: y.try_into().unwrap(),
+    });
+    transport.ek_public = Some(Tpm2bPublic { inner: public });
     transport.chain_indices = BTreeMap::from([
         (CHAIN_FIRST, ISSUER[..100].to_vec()),
         (CHAIN_FIRST + 2, [&ISSUER[100..], &second].concat()),
         (CHAIN_LAST + 1, vec![0]),
     ]);
     let read = |transport: &mut FakeTransport| {
-        certificate_chain(LEAF.to_vec(), || read_chain_fragments(transport, Some(512)))
+        super::read(transport, Some(512))
+            .unwrap()
+            .certificate_chain_der
     };
     assert_eq!(
         read(&mut transport),
@@ -344,7 +397,7 @@ fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
     // Make the first index a complete DER certificate so it would be usable
     // if the reader returned the prefix after the second index failed.
     transport.chain_indices.insert(CHAIN_FIRST, ISSUER.to_vec());
-    transport.public_error_codes = VecDeque::from([None, Some(0x0000_018b)]);
+    transport.public_error_codes = VecDeque::from([None, None, Some(0x0000_018b)]);
     assert_eq!(read(&mut transport), [LEAF.to_vec()]);
 }
 
