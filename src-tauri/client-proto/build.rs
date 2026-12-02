@@ -2,15 +2,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=../proto");
 
     tonic_prost_build::configure()
-        // These types contain sensitive data.
-        .skip_debug(["SaveServiceLocationsRequest"])
+        // Suppress generated Debug output for messages carrying protected key
+        // material or activation secrets, including their enclosing requests.
+        .skip_debug([
+            "SaveServiceLocationsRequest",
+            "DeviceIdentityMaterial",
+            "TpmIdentityMaterial",
+            "TpmKeyBlobs",
+            "CreateDeviceIdentityResponse",
+            "AttestDeviceIdentityRequest",
+            "AttestationChallengeSolution",
+            "TpmAttestationResponse",
+            "AttestationFinishRequest",
+        ])
         // Enable optional fields.
         .protoc_arg("--experimental_allow_proto3_optional")
         // Make sure empty DNS is deserialized correctly as `None`.
-        .type_attribute(".DeviceConfig", "#[serde_as]")
+        .type_attribute(".defguard.client_types.DeviceConfig", "#[serde_with::serde_as]")
         .field_attribute(
-            ".DeviceConfig.dns",
-            "#[serde_as(deserialize_as = \"NoneAsEmptyString\")]",
+            ".defguard.client_types.DeviceConfig.dns",
+            "#[serde(default)] #[serde_as(deserialize_as = \"serde_with::NoneAsEmptyString\")]",
         )
         // Make all messages serde-serializable.
         .type_attribute(".", "#[derive(serde::Serialize,serde::Deserialize)]")
@@ -76,12 +87,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ".defguard.client_types.EnrollmentStartResponse",
             "#[serde(default)]",
         )
+        // [2.3] Device identity proofs, skipped when empty so requests stay identical for older
+        // Edges.
+        .field_attribute(
+            ".defguard.client_types.InstanceInfoRequest.possession_challenge_solution",
+            "#[serde(default, skip_serializing_if = \"Option::is_none\")]",
+        )
+        .field_attribute(
+            ".defguard.client_types.MfaFlowStartRequest.possession_challenge_solution",
+            "#[serde(default, skip_serializing_if = \"Option::is_none\")]",
+        )
+        .field_attribute(
+            ".defguard.enterprise.posture.v2.DevicePostureCheckRequest.possession_challenge_solution",
+            "#[serde(default, skip_serializing_if = \"Option::is_none\")]",
+        )
         .compile_protos(
             &[
                 "../proto/v1/client/client.proto",
                 "../proto/v1/core/proxy.proto",
                 "../proto/enterprise/v2/posture/posture.proto",
                 "../proto/common/client_types.proto",
+                "../proto/common/device_identity.proto",
             ],
             &["../proto"],
         )?;

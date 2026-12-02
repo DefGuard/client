@@ -1,4 +1,5 @@
 pub use defguard_client_core::events::EventKey;
+use defguard_client_device_verification::{Error as DeviceVerificationError, Outcome};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Url};
 use tauri_plugin_notification::NotificationExt;
@@ -111,6 +112,53 @@ impl TunnelsDisabledPayload {
     }
 }
 
+const MAX_LISTED_LOCATIONS: usize = 3;
+
+fn list_locations(locations: &[String]) -> String {
+    let listed = locations[..locations.len().min(MAX_LISTED_LOCATIONS)].join(", ");
+    match locations.len().saturating_sub(MAX_LISTED_LOCATIONS) {
+        0 => listed,
+        hidden => format!("{listed} and {hidden} more"),
+    }
+}
+
+fn notify_locations(app_handle: &AppHandle, locations: &[String], title: &str, body: &str) {
+    if locations.is_empty() {
+        return;
+    }
+    let title = match locations.len() {
+        1 => title.to_string(),
+        count => format!("{title} for {count} locations"),
+    };
+    if let Err(err) = app_handle
+        .notification()
+        .builder()
+        .title(&title)
+        .body(format!("{} {body}", list_locations(locations)))
+        .show()
+    {
+        warn!("Notification \"{title}\" not shown. Reason: {err}");
+    }
+}
+
+pub(crate) fn notify_auto_connect_disabled(app_handle: &AppHandle, locations: &[String]) {
+    notify_locations(
+        app_handle,
+        locations,
+        "Auto-connect turned off",
+        "won't connect automatically at startup after a configuration update.         Open Settings > Startup & Auto-connect for details.",
+    );
+}
+
+pub(crate) fn notify_auto_connect_failed(app_handle: &AppHandle, locations: &[String]) {
+    notify_locations(
+        app_handle,
+        locations,
+        "Auto-connect failed",
+        "couldn't connect automatically at startup. Connect manually or check the logs.",
+    );
+}
+
 #[derive(Clone, Serialize)]
 pub struct TunnelsEnabledPayload;
 
@@ -155,6 +203,40 @@ pub fn handle_deep_link(app_handle: &AppHandle, urls: &[Url]) {
                     error!("Event AddInstance was not emitted. Reason: {err}");
                 }
             }
+        }
+    }
+}
+
+/// Mirrors DeviceVerificationResolvedPayload in rust-api/types.ts.
+#[derive(Clone, Serialize)]
+pub struct DeviceVerificationResolvedPayload {
+    pub instance_id: Id,
+    pub session_id: i64,
+    pub outcome: Outcome,
+    /// Unix timestamp in seconds, set only for an administrator decision.
+    pub resolved_at: Option<i64>,
+}
+
+impl DeviceVerificationResolvedPayload {
+    pub(crate) fn emit(self, app_handle: &AppHandle) {
+        if let Err(err) = app_handle.emit(EventKey::DeviceVerificationResolved.into(), self) {
+            error!("Event Device Verification Resolved was not emitted. Reason: {err}");
+        }
+    }
+}
+
+/// Mirrors DeviceVerificationErrorPayload in rust-api/types.ts.
+#[derive(Clone, Serialize)]
+pub struct DeviceVerificationErrorPayload {
+    pub instance_id: Id,
+    pub session_id: i64,
+    pub error: DeviceVerificationError,
+}
+
+impl DeviceVerificationErrorPayload {
+    pub(crate) fn emit(self, app_handle: &AppHandle) {
+        if let Err(err) = app_handle.emit(EventKey::DeviceVerificationError.into(), self) {
+            error!("Event Device Verification Error was not emitted. Reason: {err}");
         }
     }
 }

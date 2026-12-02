@@ -52,7 +52,6 @@ pub async fn start_ws_stub() -> WebSocketStub {
     let (tx, mut rx) = unbounded_channel::<WsStubCommand>();
 
     tokio::spawn(async move {
-        // Accept a single connection.
         let Ok((stream, _peer)) = listener.accept().await else {
             return;
         };

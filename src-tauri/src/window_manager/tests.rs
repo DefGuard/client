@@ -24,6 +24,7 @@ fn test_location(location_mfa_mode: LocationMfaMode) -> Location<Id> {
         mfa_steps: Json::default(),
         mfa_step_plan: Json::default(),
         client_mtu: None,
+        auto_connect: false,
     }
 }
 

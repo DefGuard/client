@@ -27,7 +27,10 @@ use defguard_core::{
         DbPool,
     },
     mfa_contract::MfaContract,
-    proto::{client::v1::ListInterfacesResponse, enterprise::posture::v2::DevicePostureData},
+    proto::{
+        client::v1::{ListInterfacesResponse, StartUpdateResponse},
+        enterprise::posture::v2::DevicePostureData,
+    },
     ConnectionType,
 };
 use tempfile::{tempdir, TempDir};
@@ -54,6 +57,28 @@ struct MockDaemon {
 #[tonic::async_trait]
 impl DesktopDaemonService for MockDaemon {
     type ReadInterfaceDataStream = ReceiverStream<StreamItem>;
+
+    async fn create_device_identity(
+        &self,
+        _req: Request<()>,
+    ) -> Result<
+        Response<defguard_client_proto::defguard::client::v1::CreateDeviceIdentityResponse>,
+        Status,
+    > {
+        Err(Status::unimplemented("not mocked"))
+    }
+
+    async fn attest_device_identity(
+        &self,
+        _req: Request<defguard_client_proto::defguard::client::v1::AttestDeviceIdentityRequest>,
+    ) -> Result<
+        Response<
+            defguard_client_proto::defguard::device_identity::v2::AttestationChallengeSolution,
+        >,
+        Status,
+    > {
+        Err(Status::unimplemented("not mocked"))
+    }
 
     async fn create_interface(
         &self,
@@ -127,6 +152,13 @@ impl DesktopDaemonService for MockDaemon {
             .collect::<Vec<_>>();
         Ok(Response::new(ListInterfacesResponse { interfaces }))
     }
+
+    async fn start_update(
+        &self,
+        _req: Request<()>,
+    ) -> Result<Response<StartUpdateResponse>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
 }
 
 /// Spawn a mock daemon on a temp Unix socket.  Returns the mock state, the
@@ -179,6 +211,7 @@ async fn test_active_state_lists_interfaces(pool: DbPool) {
         mfa_capabilities: None,
         smtp_configured: None,
         openid_available: None,
+        device_status: None,
     }
     .save(&pool)
     .await
@@ -202,6 +235,7 @@ async fn test_active_state_lists_interfaces(pool: DbPool) {
         mfa_steps: Default::default(),
         mfa_step_plan: Default::default(),
         client_mtu: None,
+        auto_connect: false,
     }
     .save(&pool)
     .await

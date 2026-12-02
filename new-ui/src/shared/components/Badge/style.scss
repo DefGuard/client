@@ -1,11 +1,14 @@
 .badge {
   --bg-color: var(--bg-white-10);
   --text-color: var(--fg-white-100);
+  --icon-color: var(--text-color);
+  --font: var(--t-badge);
 
   display: inline-flex;
   flex-flow: row nowrap;
   align-items: center;
   justify-content: center;
+  column-gap: var(--badge-gap);
   height: var(--badge-height);
   padding: 0 var(--badge-spacing);
   box-sizing: border-box;
@@ -15,13 +18,22 @@
 
   @include animate(background-color);
 
+  &.variant-success {
+    --text-color: var(--fg-success);
+  }
+
+  &.variant-critical {
+    --bg-color: var(--bg-critical);
+    --text-color: var(--fg-white-100);
+  }
+
   &.disabled {
     --bg-color: var(--bg-white-5);
     --text-color: var(--fg-white-50);
   }
 
   & > span {
-    font: var(--t-badge);
+    font: var(--font);
     color: var(--text-color);
     white-space: nowrap;
 

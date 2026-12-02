@@ -5,9 +5,12 @@ import type {
   AddInstanceEventPayload,
   AppConfig,
   AppConfigPatch,
+  AutoConnectDisabled,
   Connection,
   ConnectionArgs,
   CreateDeviceResponse,
+  DeviceVerificationCode,
+  DeviceVerificationInfo,
   EnrollmentStartResult,
   InitiateConfigureFactorScreenArgs,
   InstanceInfo,
@@ -28,6 +31,7 @@ import type {
   SaveDeviceConfigResponse,
   SessionState,
   SessionStatePatch,
+  SetLocationAutoConnectArgs,
   SetLocationMfaStepPlanArgs,
   StatsArgs,
   TunnelInfo,
@@ -57,11 +61,14 @@ const hasAnyVisibleLocations = (): Promise<boolean> =>
 const getLocationDetails = (args: LocationDetailsArgs): Promise<LocationDetails> =>
   invoke(TauriCommand.LocationInterfaceDetails, args);
 
-const updateLocationRouting = (args: RoutingArgs): Promise<Connection> =>
+const updateLocationRouting = (args: RoutingArgs): Promise<AutoConnectDisabled> =>
   invoke(TauriCommand.UpdateLocationRouting, args);
 
 const setLocationMfaStepPlan = (args: SetLocationMfaStepPlanArgs): Promise<void> =>
   invoke(TauriCommand.SetLocationMfaStepPlan, args);
+
+const setLocationAutoConnect = (args: SetLocationAutoConnectArgs): Promise<void> =>
+  invoke(TauriCommand.SetLocationAutoConnect, args);
 
 const connect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Connect, args);
@@ -130,6 +137,9 @@ const getPlatformHeader = (): Promise<string> => invoke(TauriCommand.GetPlatform
 const getLatestAppVersion = (): Promise<NewAppVersionInfo> =>
   invoke(TauriCommand.GetLatestAppVersion);
 
+// Resolves with the version being installed; the app quits shortly after.
+const startUpdate = (): Promise<string> => invoke(TauriCommand.StartUpdate);
+
 const getClientBuildVersion = (): Promise<string> =>
   invoke(TauriCommand.GetClientBuildVersion);
 
@@ -180,8 +190,9 @@ const enrollmentCreateDevice = (
   sessionId: string,
   name: string,
   pubkey: string,
-): Promise<CreateDeviceResponse> =>
-  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey });
+  privateKey: string,
+): Promise<void> =>
+  invoke(TauriCommand.EnrollmentCreateDevice, { sessionId, name, pubkey, privateKey });
 
 const enrollmentActivateUser = (
   sessionId: string,
@@ -343,6 +354,15 @@ const mfaConfigSetupFido2 = (
 const mfaConfigCancel = (sessionId: string): Promise<void> =>
   invoke(TauriCommand.MfaConfigCancel, { sessionId });
 
+const startDeviceVerification = (instanceId: number): Promise<DeviceVerificationInfo> =>
+  invoke(TauriCommand.StartDeviceVerification, { instanceId });
+
+const getDeviceVerificationCode = (instanceId: number): Promise<DeviceVerificationCode> =>
+  invoke(TauriCommand.GetDeviceVerificationCode, { instanceId });
+
+const cancelDeviceVerification = (instanceId: number): Promise<void> =>
+  invoke(TauriCommand.CancelDeviceVerification, { instanceId });
+
 export const api = {
   closeWelcomeWindow,
   // Instances
@@ -356,6 +376,7 @@ export const api = {
   getLocationDetails,
   updateLocationRouting,
   setLocationMfaStepPlan,
+  setLocationAutoConnect,
   // Connections
   connect,
   checkCanConnect,
@@ -383,6 +404,7 @@ export const api = {
   takePendingAddInstance,
   getPlatformHeader,
   getLatestAppVersion,
+  startUpdate,
   getClientBuildVersion,
   openLink,
   startGlobalLogWatcher,
@@ -425,4 +447,7 @@ export const api = {
   mfaConfigSetupFinish,
   mfaConfigSetupFido2,
   mfaConfigCancel,
+  startDeviceVerification,
+  getDeviceVerificationCode,
+  cancelDeviceVerification,
 };

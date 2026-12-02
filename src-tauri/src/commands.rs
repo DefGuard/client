@@ -2,6 +2,7 @@ use core::fmt;
 use std::{collections::HashMap, env, future::Future, str::FromStr, sync::Arc};
 
 use chrono::{DateTime, Duration, Utc};
+use defguard_client_common::{UPDATE_CHECK_PRODUCT, UPDATE_CHECK_URL};
 #[cfg(not(target_os = "macos"))]
 use defguard_client_core::connection::daemon_client::DAEMON_CLIENT;
 use defguard_client_core::{
@@ -39,8 +40,6 @@ use tauri_plugin_opener::OpenerExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const UPDATE_URL: &str = "https://pkgs.defguard.net/api/update/check";
-
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
 use crate::system_extension::{settings_url, vpn_extension_ready};
 use crate::{
@@ -50,7 +49,10 @@ use crate::{
         models::{
             connection::{ActiveConnection, Connection, ConnectionInfo},
             instance::{mfa_contract_from_instance_info, Instance, InstanceInfo},
-            location::{Location, LocationMfaMethod, LocationMfaMode, LocationMfaStep},
+            location::{
+                AutoConnectBlock, AutoConnectContext, Location, LocationMfaMethod, LocationMfaMode,
+                LocationMfaStep,
+            },
             location_stats::LocationStats,
             tunnel::{Tunnel, TunnelConnection, TunnelConnectionInfo, TunnelStats},
             wireguard_keys::WireguardKeys,
@@ -59,7 +61,10 @@ use crate::{
         DB_POOL,
     },
     error::Error,
-    events::{AddInstancePayload, EventKey, TunnelsDisabledPayload, TunnelsEnabledPayload},
+    events::{
+        notify_auto_connect_disabled, AddInstancePayload, EventKey, TunnelsDisabledPayload,
+        TunnelsEnabledPayload,
+    },
     fido2_window::{platform_context, WindowLevelGuard},
     into_location,
     log_watcher::{
@@ -68,6 +73,7 @@ use crate::{
     },
     periodic::config::{
         do_update_instance, poll_instance_with_events, sync_service_locations_best_effort,
+        InstanceUpdate,
     },
     proxy::construct_platform_header,
     tauri_err_to_app_err,
@@ -97,6 +103,8 @@ pub enum ConnectError {
     #[error("{message}")]
     SystemExtensionDisabled { message: String },
     #[error("{message}")]
+    DeviceBlocked { message: String },
+    #[error("{message}")]
     Other { message: String },
 }
 
@@ -125,6 +133,9 @@ pub fn open_system_extension_settings(app: AppHandle) -> Result<(), Error> {
 impl From<Error> for ConnectError {
     fn from(error: Error) -> Self {
         match error {
+            Error::DeviceBlocked => Self::DeviceBlocked {
+                message: error.to_string(),
+            },
             Error::PostureCheckFailed(message) => Self::PostureCheckFailed { message },
             Error::ServiceUnavailable(message) => Self::ServiceUnavailable { message },
             Error::RouteConflict { ref conflicts, .. } => Self::RouteConflict {
@@ -147,7 +158,7 @@ impl From<sqlx::Error> for ConnectError {
 /// Serialize a structured error (e.g. `MfaError`, `EnrollmentError`) to JSON so
 /// the frontend can match on its tagged `type`, falling back to the Display
 /// string if serialization somehow fails.
-fn err_to_json<E: Serialize + fmt::Display>(e: E) -> String {
+pub(crate) fn err_to_json<E: Serialize + fmt::Display>(e: E) -> String {
     serde_json::to_string(&e).unwrap_or_else(|_| e.to_string())
 }
 
@@ -284,6 +295,32 @@ async fn connect_location_with_psk(
     Ok(())
 }
 
+pub(crate) async fn connect_location(
+    location: Location<Id>,
+    handle: &AppHandle,
+) -> Result<(), ConnectError> {
+    if location.is_service_location() {
+        error!(
+            "Refusing to connect location {location} from the app: it is a service \
+            location, managed by the background service"
+        );
+        return Err(Error::InvalidInput(format!(
+            "Location \"{}\" is a service location and is managed by the defguard service",
+            location.name
+        ))
+        .into());
+    }
+    Instance::ensure_device_not_blocked(&*DB_POOL, location.instance_id).await?;
+    // MFA flows bring the tunnel up themselves, only posture-only locations resolve a PSK here
+    let preshared_key = if location.posture_check_required {
+        authorize_posture_session(&location).await?
+    } else {
+        None
+    };
+    connect_location_with_psk(location, preshared_key, handle).await?;
+    Ok(())
+}
+
 /// Open new WireGuard connection.
 #[tauri::command(async)]
 pub async fn connect(
@@ -306,28 +343,7 @@ pub async fn connect(
                 "Identified location with ID {location_id} as \"{}\", handling connection.",
                 location.name
             );
-
-            // Avoid connecting a service location - they should be managed by the background service.
-            if location.is_service_location() {
-                error!(
-                    "Refusing to connect location {location} from the app: it is a service \
-                    location, managed by the background service"
-                );
-                return Err(Error::InvalidInput(format!(
-                    "Location \"{}\" is a service location and is managed by the defguard service",
-                    location.name
-                ))
-                .into());
-            }
-            // Connect-time MFA brings the tunnel up itself (keeping the preshared
-            // key backend-side), so the only preshared key resolved here is for
-            // posture-only locations.
-            let preshared_key = if location.posture_check_required {
-                authorize_posture_session(&location).await?
-            } else {
-                None
-            };
-            connect_location_with_psk(location, preshared_key, &handle).await?;
+            connect_location(location, &handle).await?;
         } else {
             error!(
                 "Location with ID {location_id} not found in the database, aborting connection \
@@ -590,9 +606,10 @@ async fn refresh_instance_config(instance_id: Id, handle: &AppHandle) -> Result<
         error!("Instance {instance_id} not found, skipping config update check");
         return Err(Error::NotFound);
     };
-    let instance_changed =
+    let (instance_changed, auto_connect_disabled) =
         poll_instance_with_events(&mut transaction, &mut instance, handle).await?;
     transaction.commit().await?;
+    notify_auto_connect_disabled(handle, &auto_connect_disabled);
 
     sync_service_locations_best_effort(&DB_POOL, &instance).await;
     if instance_changed {
@@ -706,9 +723,30 @@ pub async fn save_device_config(
     response: DeviceConfigResponse,
     handle: AppHandle,
 ) -> Result<SaveDeviceConfigResponse, Error> {
-    debug!("Saving device configuration: {response:#?}.");
+    persist_device_config(private_key, response, handle).await
+}
 
-    let mut transaction = DB_POOL.begin().await?;
+async fn persist_device_config(
+    private_key: String,
+    response: DeviceConfigResponse,
+    handle: AppHandle,
+) -> Result<SaveDeviceConfigResponse, Error> {
+    let instance = write_device_config(&DB_POOL, private_key, response).await?;
+    apply_device_config(instance, handle).await
+}
+
+async fn write_device_config(
+    pool: &sqlx::SqlitePool,
+    private_key: String,
+    response: DeviceConfigResponse,
+) -> Result<Instance<Id>, Error> {
+    debug!(
+        "Saving device configuration with {} locations",
+        response.configs.len()
+    );
+
+    // The instance, WireGuard keys, and locations must commit together.
+    let mut transaction = pool.begin().await?;
     let instance_info = response.instance.ok_or_else(|| {
         Error::ResourceNotFound("instance info in device config response".to_string())
     })?;
@@ -735,15 +773,8 @@ pub async fn save_device_config(
         Error::ResourceNotFound("device info in device config response".to_string())
     })?;
     let keys = WireguardKeys::new(instance.id, device.pubkey, private_key);
-    debug!(
-        "Saving wireguard key {} for instance {}({})",
-        keys.pubkey, instance.name, instance.id
-    );
-    let keys = keys.save(&mut *transaction).await?;
-    debug!(
-        "Saved wireguard key {} for instance {}({})",
-        keys.pubkey, instance.name, instance.id
-    );
+    debug!("Saving WireGuard keys for instance {}", instance.id);
+    keys.save(&mut *transaction).await?;
     for dev_config in response.configs {
         let new_location = into_location(dev_config, instance.id);
         debug!(
@@ -758,10 +789,15 @@ pub async fn save_device_config(
     }
     transaction.commit().await?;
 
-    clear_provisioning_after_instance_save(&handle, &instance.uuid);
+    info!("Saved WireGuard configuration for local instance {instance}");
+    Ok(instance)
+}
 
-    info!("New instance {instance} created.");
-    trace!("Created following instance: {instance:#?}");
+async fn apply_device_config(
+    instance: Instance<Id>,
+    handle: AppHandle,
+) -> Result<SaveDeviceConfigResponse, Error> {
+    clear_provisioning_after_instance_save(&handle, &instance.uuid);
 
     if Instance::tunnels_disabled(&*DB_POOL).await? {
         disconnect_all_tunnels(&handle).await?;
@@ -815,6 +851,7 @@ pub(crate) async fn build_instance_info(
     let keys = WireguardKeys::find_by_instance_id(&*DB_POOL, instance.id)
         .await?
         .ok_or(Error::NotFound)?;
+    let device_verification_available = instance.enterprise_enabled && instance.token.is_some();
     Ok(InstanceInfo {
         id: instance.id,
         uuid: instance.uuid,
@@ -832,6 +869,8 @@ pub(crate) async fn build_instance_info(
         mfa_capabilities: instance.mfa_capabilities.map(|json| json.0),
         smtp_configured: instance.smtp_configured,
         openid_available: instance.openid_available,
+        device_status: instance.device_status,
+        device_verification_available,
     })
 }
 
@@ -874,6 +913,9 @@ pub struct LocationInfo {
     pub mfa_method: Option<LocationMfaMethod>,
     pub mfa_steps: Vec<LocationMfaStep>,
     pub mfa_step_plan: Vec<LocationMfaMethod>,
+    pub auto_connect: bool,
+    pub auto_connect_blocked: Option<AutoConnectBlock>,
+    pub routes_all_traffic: bool,
 }
 
 impl LocationInfo {
@@ -893,14 +935,27 @@ impl fmt::Display for LocationInfo {
     }
 }
 
-/// `connected_location_ids` is read once by the caller, so a listing does not take the
-/// connections lock per location.
+pub(crate) async fn load_auto_connect_context() -> Result<AutoConnectContext, Error> {
+    let mut connection = DB_POOL.acquire().await?;
+    AutoConnectContext::load(&mut connection).await
+}
+
+/// `connected_location_ids` and `auto_connect_context` are read once by the caller, so a listing
+/// does not query them per location.
 pub(crate) fn build_location_info(
     location: Location<Id>,
     connected_location_ids: &[Id],
+    auto_connect_context: &AutoConnectContext,
 ) -> LocationInfo {
     let mfa_steps = location.effective_mfa_steps();
+    let auto_connect_blocked = auto_connect_context.block(&location);
+    if location.auto_connect && auto_connect_blocked.is_some() {
+        warn!("Location {location} is set to auto-connect while it can't, showing it as off");
+    }
     LocationInfo {
+        auto_connect: location.auto_connect && auto_connect_blocked.is_none(),
+        auto_connect_blocked,
+        routes_all_traffic: auto_connect_context.routes_all_traffic(&location),
         id: location.id,
         instance_id: location.instance_id,
         name: location.name,
@@ -938,9 +993,10 @@ pub async fn all_locations(instance_id: Id) -> Result<Vec<LocationInfo>, Error> 
         locations.len()
     );
     let active_locations_ids = get_connection_id_by_type(ConnectionType::Location).await;
+    let auto_connect_context = load_auto_connect_context().await?;
     let location_info = locations
         .into_iter()
-        .map(|location| build_location_info(location, &active_locations_ids))
+        .map(|location| build_location_info(location, &active_locations_ids, &auto_connect_context))
         .collect::<Vec<_>>();
     trace!(
         "Returning information about {} locations for instance {instance}",
@@ -1023,9 +1079,12 @@ pub async fn update_instance(
                 Error::ResourceNotFound("instance info in device config response".to_string())
             })?;
         let mut transaction = DB_POOL.begin().await?;
-        let locations_changed =
-            do_update_instance(&mut transaction, &mut instance, response).await?;
+        let InstanceUpdate {
+            locations_changed,
+            auto_connect_disabled,
+        } = do_update_instance(&mut transaction, &mut instance, response).await?;
         transaction.commit().await?;
+        notify_auto_connect_disabled(&app_handle, &auto_connect_disabled);
 
         sync_service_locations_best_effort(&DB_POOL, &instance).await;
 
@@ -1174,13 +1233,14 @@ pub async fn update_location_routing(
     route_all_traffic: bool,
     connection_type: ConnectionType,
     handle: AppHandle,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     debug!("Updating location routing {location_id} with {connection_type}");
     let name = get_tunnel_or_location_name(location_id, connection_type).await;
 
     match connection_type {
         ConnectionType::Location => {
-            Location::update_routing(&DB_POOL, location_id, route_all_traffic).await?;
+            let auto_connect_disabled =
+                Location::update_routing(&DB_POOL, location_id, route_all_traffic).await?;
             debug!("Location routing updated for location {name}(ID: {location_id})");
             handle
                 .emit(EventKey::LocationUpdate.into(), ())
@@ -1197,7 +1257,7 @@ pub async fn update_location_routing(
                     warn!("Failed to update system VPN profile for {name}: {err}");
                 }
             }
-            Ok(())
+            Ok(auto_connect_disabled)
         }
         ConnectionType::Tunnel => {
             if let Some(mut tunnel) = Tunnel::find_by_id(&*DB_POOL, location_id).await? {
@@ -1217,7 +1277,7 @@ pub async fn update_location_routing(
                         warn!("Failed to update system VPN profile for {name}: {err}");
                     }
                 }
-                Ok(())
+                Ok(false)
             } else {
                 error!("Couldn't update tunnel routing: tunnel with id {location_id} not found.");
                 Err(Error::NotFound)
@@ -1235,6 +1295,21 @@ pub async fn set_location_mfa_step_plan(
     debug!("Received command to set MFA step plan for location {location_id}");
     Location::set_mfa_step_plan(&DB_POOL, location_id, mfa_step_plan).await?;
     debug!("MFA step plan updated for location (ID: {location_id})");
+    handle
+        .emit(EventKey::LocationUpdate.into(), ())
+        .map_err(tauri_err_to_app_err)?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub async fn set_location_auto_connect(
+    location_id: Id,
+    auto_connect: bool,
+    handle: AppHandle,
+) -> Result<(), Error> {
+    debug!("Received command to set auto-connect {auto_connect} for location {location_id}");
+    Location::set_auto_connect(&DB_POOL, location_id, auto_connect).await?;
+    debug!("Auto-connect updated for location (ID: {location_id})");
     handle
         .emit(EventKey::LocationUpdate.into(), ())
         .map_err(tauri_err_to_app_err)?;
@@ -1583,8 +1658,6 @@ pub struct AppVersionInfo {
     pub summary: Option<String>,
 }
 
-const PRODUCT_NAME: &str = "defguard-client";
-
 fn reported_app_version(package_version: &str) -> String {
     defguard_client_core::version::select_reported_app_version(
         package_version,
@@ -1604,7 +1677,7 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     let operating_system = env::consts::OS;
 
     let mut request_data = HashMap::new();
-    request_data.insert("product", PRODUCT_NAME);
+    request_data.insert("product", UPDATE_CHECK_PRODUCT);
     request_data.insert("client_version", &app_version);
     request_data.insert("operating_system", operating_system);
 
@@ -1614,7 +1687,11 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     );
 
     let client = reqwest::Client::new();
-    let res = client.post(UPDATE_URL).json(&request_data).send().await;
+    let res = client
+        .post(UPDATE_CHECK_URL)
+        .json(&request_data)
+        .send()
+        .await;
 
     if let Ok(response) = res {
         let response_json = response.json::<AppVersionInfo>().await;
@@ -1634,6 +1711,40 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
         let err = res.err().unwrap();
         error!("Failed to fetch latest application version {err}");
         Err(Error::CommandError(err.to_string()))
+    }
+}
+
+/// Asks the service to install the latest release, then quits so the installer can replace the app.
+///
+/// The service relaunches the app once the update is done.
+#[tauri::command(async)]
+pub async fn start_update(handle: AppHandle) -> Result<String, Error> {
+    #[cfg(windows)]
+    {
+        let version = DAEMON_CLIENT
+            .clone()
+            .start_update(())
+            .await
+            .map_err(|status| {
+                error!("The service failed to start the update: {status}");
+                Error::CommandError(status.message().to_string())
+            })?
+            .into_inner()
+            .version;
+        info!("The service is installing version {version}, quitting the application.");
+        tauri::async_runtime::spawn(async move {
+            // Give the UI a moment to receive the response.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            handle.exit(0);
+        });
+        Ok(version)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        Err(Error::CommandError(
+            "Automatic updates are only supported on Windows".into(),
+        ))
     }
 }
 
@@ -1831,20 +1942,116 @@ pub async fn enrollment_start(
     })
 }
 
+/// Registers a device, saves its configuration, and attempts attestation before returning.
 #[tauri::command(async)]
 pub async fn enrollment_create_device(
     session_id: String,
     name: String,
     pubkey: String,
+    private_key: String,
     state: State<'_, AppState>,
-) -> Result<DeviceConfigResponse, String> {
-    debug!("Creating device \"{name}\"");
-    let session = get_enrollment_session(&state, &session_id)?;
-    let result = enrollment::enrollment_create_device(session, name, pubkey)
+    handle: AppHandle,
+) -> Result<(), String> {
+    debug!("Enrolling device \"{name}\"");
+    let session = get_enrollment_session(&state, &session_id).inspect_err(|_| {
+        warn!("Cannot enroll device \"{name}\": enrollment session unavailable");
+    })?;
+    register_and_save_device(
+        || &DB_POOL,
+        session.clone(),
+        name,
+        pubkey,
+        private_key,
+        |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
+        #[cfg(target_os = "linux")]
+        |instance_id, core_device_id| async move {
+            defguard_client_device_attestation::attest_device(
+                &session,
+                &DB_POOL,
+                instance_id,
+                core_device_id,
+                DAEMON_CLIENT.clone(),
+            )
+            .await
+        },
+    )
+    .await
+}
+
+async fn register_and_save_device<'a>(
+    pool: impl FnOnce() -> &'a sqlx::SqlitePool,
+    session: enrollment::EnrollmentSession,
+    name: String,
+    pubkey: String,
+    private_key: String,
+    apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
+    #[cfg(target_os = "linux")]
+    attest: impl AsyncFnOnce(Id, Id) -> defguard_client_device_attestation::AttestationOutcome,
+) -> Result<(), String> {
+    let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await
+        .inspect_err(|err| match err {
+            enrollment::EnrollmentError::TokenExpired => {
+                warn!(
+                "Registration rejected for device \"{name}\": enrollment token invalid or expired"
+            );
+            }
+            enrollment::EnrollmentError::ProxyError { status, .. }
+                if (400..500).contains(status) =>
+            {
+                warn!("Registration rejected for device \"{name}\": proxy HTTP {status}");
+            }
+            enrollment::EnrollmentError::ProxyError { status, .. } => {
+                error!("Registration failed for device \"{name}\": proxy HTTP {status}");
+            }
+            enrollment::EnrollmentError::NetworkError { .. } => {
+                error!("Registration failed for device \"{name}\": network error");
+            }
+            _ => error!(
+                "Registration failed for device \"{name}\": invalid enrollment request or response"
+            ),
+        })
         .map_err(err_to_json)?;
-    info!("Device created");
-    Ok(result)
+
+    // Use only the ID returned by Core for the WireGuard key submitted by this command.
+    // Older servers or inconsistent responses can leave us without an attestation target.
+    #[cfg(target_os = "linux")]
+    let core_device_id = config.device.as_ref().and_then(|device| {
+        if device.pubkey != pubkey {
+            warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
+            None
+        } else if device.id > 0 {
+            Some(device.id)
+        } else {
+            None
+        }
+    });
+    info!("Core accepted registration for device \"{name}\"");
+    debug!("Saving local configuration for device \"{name}\"");
+    let instance_id = async {
+        let instance = write_device_config(pool(), private_key, config).await?;
+        let instance_id = instance.id;
+        apply(instance).await?;
+        Ok::<_, Error>(instance_id)
+    }
+    .await
+    .inspect_err(|_| error!("Could not complete configuration save for device \"{name}\""))
+    .map_err(|error| error.to_string())?;
+    info!("Enrolled device \"{name}\" as local instance {instance_id}");
+
+    // The SQLite transaction is committed before any TPM or remote attestation operation.
+    // A failed attestation leaves the saved WireGuard configuration usable.
+    #[cfg(target_os = "linux")]
+    if let Some(core_device_id) = core_device_id {
+        attest(instance_id, core_device_id).await;
+    } else {
+        debug!(
+            "Skipping attestation for local instance {instance_id} without a matching Core device"
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    debug!("Skipping attestation for local instance {instance_id}: unsupported platform");
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -3399,8 +3606,8 @@ mod tests {
         assert!(ensure_fido2_supported(MfaContract::Legacy).is_err());
         assert!(ensure_fido2_supported(MfaContract::MultiStep).is_ok());
     }
-    #[test]
-    fn test_build_location_info_uses_effective_mfa_steps() {
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_build_location_info_uses_effective_mfa_steps(pool: sqlx::SqlitePool) {
         let location = Location {
             id: 1,
             instance_id: 2,
@@ -3420,10 +3627,13 @@ mod tests {
             mfa_steps: Default::default(),
             mfa_step_plan: Default::default(),
             client_mtu: None,
+            auto_connect: false,
         };
 
         assert!(location.mfa_steps.0.is_empty());
-        let info = build_location_info(location, &[]);
+        let mut connection = pool.acquire().await.unwrap();
+        let auto_connect_context = AutoConnectContext::load(&mut connection).await.unwrap();
+        let info = build_location_info(location, &[], &auto_connect_context);
         let expected = defguard_client_core::database::models::location::legacy_mfa_steps(
             LocationMfaMode::Internal,
         );
@@ -4208,3 +4418,6 @@ mod tests {
         assert!(sessions_are_empty(&state));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod enrollment_tests;

@@ -8,7 +8,7 @@ use defguard_client_core::{
     database::{
         models::{
             instance::{ClientTrafficPolicy, Instance},
-            location::{infer_mfa_method, Location},
+            location::{infer_mfa_method, AutoConnectBlock, AutoConnectContext, Location},
             Id, NoId,
         },
         DbPool,
@@ -16,6 +16,7 @@ use defguard_client_core::{
     error::Error,
     into_location,
 };
+use defguard_client_proto::defguard::client::v1::ServiceLocation;
 #[cfg(not(target_os = "macos"))]
 use defguard_client_proto::defguard::client::v1::{
     DeleteServiceLocationsRequest, SaveServiceLocationsRequest,
@@ -35,6 +36,7 @@ pub async fn locations_changed(
         .map(|location| {
             let mut new_location = Location::<NoId>::from(location);
             new_location.route_all_traffic = false;
+            new_location.auto_connect = false;
             new_location.mfa_method = infer_mfa_method(new_location.location_mfa_mode, None);
             new_location
         })
@@ -48,12 +50,17 @@ pub async fn locations_changed(
     Ok(db_locations != core_locations)
 }
 
-/// Applies a fetched configuration to the local database. Returns whether the location set changed.
+#[derive(Debug, Default)]
+pub struct InstanceUpdate {
+    pub locations_changed: bool,
+    pub auto_connect_disabled: Vec<String>,
+}
+
 pub async fn do_update_instance(
     transaction: &mut Transaction<'_, Sqlite>,
     instance: &mut Instance<Id>,
     response: DeviceConfigResponse,
-) -> Result<bool, Error> {
+) -> Result<InstanceUpdate, Error> {
     debug!("Updating instance {instance}");
     let locations_changed_val = locations_changed(transaction, instance, &response).await?;
     let instance_info = response
@@ -155,23 +162,74 @@ pub async fn do_update_instance(
     } else {
         info!("Locations for instance {instance} didn't change. Not updating them.");
     }
+    let auto_connect_disabled = disable_invalid_auto_connect(transaction).await?;
 
-    Ok(locations_changed_val)
+    Ok(InstanceUpdate {
+        locations_changed: locations_changed_val,
+        auto_connect_disabled,
+    })
 }
 
-/// Synchronizes the daemon's persisted service-location state from the current database state.
-///
-/// Sends all currently persisted service locations for the instance to the daemon, or asks the
-/// daemon to delete its service-location state when none remain.
-///
-/// Takes a pool rather than a transaction deliberately: this performs gRPC calls that can each take
-/// seconds, and holding a SQLite write transaction open across them would block every other writer.
-/// **Call it after the surrounding transaction has committed**, so what is pushed is committed state
-/// and a slow or unavailable daemon cannot roll back the database.
-pub async fn sync_service_locations(pool: &DbPool, instance: &Instance<Id>) -> Result<(), Error> {
+/// Checks every instance, since all traffic routes collide machine-wide.
+/// Colliding all traffic locations all lose auto-connect until the user picks one again.
+async fn disable_invalid_auto_connect(
+    transaction: &mut Transaction<'_, Sqlite>,
+) -> Result<Vec<String>, Error> {
+    let context = AutoConnectContext::load(transaction).await?;
+
+    let all_traffic_service_locations = context
+        .locations()
+        .iter()
+        .filter(|location| location.is_service_location() && context.routes_all_traffic(location))
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    if all_traffic_service_locations.len() > 1 {
+        warn!(
+            "Multiple service locations route all traffic: {}",
+            all_traffic_service_locations.join(", ")
+        );
+    }
+
+    let mut disabled = Vec::new();
+    for (location, block) in context.invalid() {
+        match block {
+            AutoConnectBlock::Mfa => {
+                info!("Location {location} now requires MFA, disabling its auto-connect");
+            }
+            AutoConnectBlock::ServiceLocation => {
+                info!("Location {location} is now a service location, disabling its auto-connect");
+            }
+            AutoConnectBlock::AllTrafficTaken => {
+                warn!(
+                    "Location {location} collides with another all traffic location, disabling \
+                    its auto-connect"
+                );
+            }
+        }
+        let mut location = location.clone();
+        location.auto_connect = false;
+        location.save(transaction.as_mut()).await?;
+        disabled.push(location.name);
+    }
+
+    Ok(disabled)
+}
+
+/// Empty for a blocked device, so the daemon drops its service locations until it is verified
+/// again.
+pub(crate) async fn service_locations_to_sync(
+    pool: &DbPool,
+    instance: &Instance<Id>,
+) -> Result<Vec<ServiceLocation>, Error> {
+    if instance.is_device_blocked() {
+        debug!(
+            "Device of instance {}({}) is blocked, removing its service locations from the daemon.",
+            instance.name, instance.id
+        );
+        return Ok(Vec::new());
+    }
     let mut service_locations = Vec::new();
-    let current_locations = Location::find_by_instance_id(pool, instance.id, true).await?;
-    for location in current_locations {
+    for location in Location::find_by_instance_id(pool, instance.id, true).await? {
         if location.is_service_location() {
             debug!(
                 "Adding service location {}({}) for instance {}({}) to be saved to the daemon.",
@@ -180,6 +238,13 @@ pub async fn sync_service_locations(pool: &DbPool, instance: &Instance<Id>) -> R
             service_locations.push(to_service_location(&location)?);
         }
     }
+    Ok(service_locations)
+}
+
+/// Takes a pool, not a transaction, as its gRPC calls can take seconds. Call it after the
+/// transaction commits, so a slow daemon neither blocks other writers nor rolls back the database.
+pub async fn sync_service_locations(pool: &DbPool, instance: &Instance<Id>) -> Result<(), Error> {
+    let service_locations = service_locations_to_sync(pool, instance).await?;
 
     if service_locations.is_empty() {
         debug!(

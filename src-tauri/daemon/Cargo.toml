@@ -13,7 +13,6 @@ anyhow.workspace = true
 clap.workspace = true
 defguard-client-common = { path = "../common" }
 defguard-client-proto = { path = "../client-proto" }
-defguard-client-posture = { path = "../enterprise/posture" }
 defguard-client-service-locations = { path = "../enterprise/service-locations" }
 defguard_wireguard_rs.workspace = true
 thiserror.workspace = true
@@ -25,6 +24,7 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+defguard-client-device-identity = { path = "../enterprise/device-identity" }
 netlink-packet-core = "0.9"
 netlink-packet-route = "0.34"
 netlink-sys = "0.9"
@@ -33,8 +33,14 @@ netlink-sys = "0.9"
 nix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+defguard-client-posture = { path = "../enterprise/posture" }
 async-stream.workspace = true
 futures-core.workspace = true
+known-folders.workspace = true
+reqwest.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
 

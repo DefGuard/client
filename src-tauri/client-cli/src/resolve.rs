@@ -196,6 +196,7 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         }
     }
 
@@ -219,6 +220,7 @@ mod tests {
             mfa_steps: Json::default(),
             mfa_step_plan: Json::default(),
             client_mtu: None,
+            auto_connect: false,
         }
     }
 

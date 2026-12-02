@@ -26,6 +26,7 @@ use crate::utils::sync_connections;
 use crate::{
     app_config::AppConfig,
     appstate::AppState,
+    auto_connect::connect_auto_connect_locations,
     autostart,
     commands::*,
     database::{
@@ -33,6 +34,7 @@ use crate::{
         models::{location_stats::LocationStats, tunnel::TunnelStats},
         DB_POOL,
     },
+    device_verification,
     events::handle_deep_link,
     periodic::run_periodic_tasks,
     provisioning::handle_client_initialization,
@@ -152,6 +154,11 @@ async fn startup(app_handle: &AppHandle) {
         Err(err) => error!("Failed to configure system tray: {err}"),
     }
     debug!("Tray menu has been re-generated successfully.");
+
+    let auto_connect_handle = app_handle.clone();
+    async_runtime::spawn(async move {
+        connect_auto_connect_locations(&auto_connect_handle).await;
+    });
 }
 
 pub fn run_app() {
@@ -183,6 +190,7 @@ pub fn run_app() {
             update_tunnel,
             delete_tunnel,
             get_latest_app_version,
+            start_update,
             get_client_build_version,
             start_global_logwatcher,
             stop_global_logwatcher,
@@ -193,6 +201,7 @@ pub fn run_app() {
             get_platform_header,
             get_posture_data,
             set_location_mfa_step_plan,
+            set_location_auto_connect,
             open_tray_window,
             open_full_view_window,
             swap_to_tray,
@@ -230,6 +239,9 @@ pub fn run_app() {
             session_state::patch_session_state,
             autostart::get_autostart_enabled,
             autostart::set_autostart_enabled,
+            device_verification::start_device_verification,
+            device_verification::get_device_verification_code,
+            device_verification::cancel_device_verification,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::ThemeChanged(_theme) = event {

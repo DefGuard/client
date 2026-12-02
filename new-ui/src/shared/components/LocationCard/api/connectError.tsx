@@ -1,4 +1,5 @@
 import z from 'zod';
+import { openDeviceBlockedModal } from '../../../../pages/full/DeviceVerificationPage/utils/openDeviceBlockedModal';
 import { ConnectModalView } from '../../../../pages/full/OverviewPage/components/ConnectModal/hooks/types';
 import { useConnectModal } from '../../../../pages/full/OverviewPage/components/ConnectModal/hooks/useConnectModal';
 import { useConfirmModal } from '../../../hooks/confirmModal/useConfirmModal';
@@ -23,6 +24,7 @@ const connectErrorSchema = z.object({
     'serviceUnavailable',
     'routeConflict',
     'systemExtensionDisabled',
+    'deviceBlocked',
     'other',
   ]),
   message: z.string(),
@@ -77,6 +79,8 @@ export const handleFullViewConnectError = (
       location,
       view: ConnectModalView.ConnectionError,
     });
+  } else if (connectError?.kind === 'deviceBlocked') {
+    openDeviceBlockedModal();
   }
 };
 

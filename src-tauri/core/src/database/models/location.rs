@@ -1,12 +1,14 @@
-use std::fmt;
 #[cfg(not(target_os = "macos"))]
 use std::str::FromStr;
+use std::{collections::HashMap, fmt};
 
 use defguard_wireguard_rs::net::IpAddrMask;
 #[cfg(not(target_os = "macos"))]
 use defguard_wireguard_rs::{key::Key, peer::Peer, InterfaceConfiguration};
 use serde::{Deserialize, Serialize};
-use sqlx::{prelude::Type, query, query_as, query_scalar, types::Json, SqliteExecutor};
+use sqlx::{
+    prelude::Type, query, query_as, query_scalar, types::Json, SqliteConnection, SqliteExecutor,
+};
 
 #[cfg(not(target_os = "macos"))]
 use super::wireguard_keys::WireguardKeys;
@@ -214,6 +216,8 @@ pub struct Location<I = NoId> {
     /// application settings.
     #[serde(default)]
     pub client_mtu: Option<u32>,
+    #[serde(default)]
+    pub auto_connect: bool,
 }
 
 impl<I> Location<I> {
@@ -259,7 +263,7 @@ impl Location<Id> {
             location_mfa_mode \"location_mfa_mode: LocationMfaMode\", \
             service_location_mode \"service_location_mode: ServiceLocationMode\", \
             mfa_method \"mfa_method: _\", posture_check_required, mfa_steps \"mfa_steps: _\", \
-            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\" \
+            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\", auto_connect \
             FROM location WHERE service_location_mode <= $1 \
             ORDER BY name ASC",
             max_service_location_mode
@@ -298,7 +302,7 @@ impl Location<Id> {
             location_mfa_mode \"location_mfa_mode: LocationMfaMode\", \
             service_location_mode \"service_location_mode: ServiceLocationMode\", \
             mfa_method \"mfa_method: _\", posture_check_required, mfa_steps \"mfa_steps: _\", \
-            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\" \
+            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\", auto_connect \
             FROM location WHERE name = $1 AND service_location_mode <= $2 ORDER BY name ASC",
             name,
             max,
@@ -317,8 +321,8 @@ impl Location<Id> {
             endpoint = $5, allowed_ips = $6, dns = $7, network_id = $8, route_all_traffic = $9, \
             keepalive_interval = $10, location_mfa_mode = $11, service_location_mode = $12, \
             mfa_method = $13, posture_check_required = $14, mfa_steps = $15, \
-            mfa_step_plan = $16, client_mtu = $17 \
-            WHERE id = $18",
+            mfa_step_plan = $16, client_mtu = $17, auto_connect = $18 \
+            WHERE id = $19",
             self.instance_id,
             self.name,
             self.address,
@@ -336,6 +340,7 @@ impl Location<Id> {
             self.mfa_steps,
             self.mfa_step_plan,
             self.client_mtu,
+            self.auto_connect,
             self.id,
         )
         .execute(executor)
@@ -355,7 +360,7 @@ impl Location<Id> {
             location_mfa_mode \"location_mfa_mode: LocationMfaMode\", \
             service_location_mode \"service_location_mode: ServiceLocationMode\",
             mfa_method \"mfa_method: _\", posture_check_required, mfa_steps \"mfa_steps: _\", \
-            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\" \
+            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\", auto_connect \
             FROM location WHERE id = $1",
             location_id
         )
@@ -380,7 +385,7 @@ impl Location<Id> {
             location_mfa_mode \"location_mfa_mode: LocationMfaMode\", \
             service_location_mode \"service_location_mode: ServiceLocationMode\",
             mfa_method \"mfa_method: _\", posture_check_required, mfa_steps \"mfa_steps: _\", \
-            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\" \
+            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\", auto_connect \
             FROM location WHERE instance_id = $1 AND service_location_mode <= $2 \
             ORDER BY name ASC",
             instance_id,
@@ -401,7 +406,7 @@ impl Location<Id> {
             location_mfa_mode \"location_mfa_mode: LocationMfaMode\", \
             service_location_mode \"service_location_mode: ServiceLocationMode\",
             mfa_method \"mfa_method: _\", posture_check_required, mfa_steps \"mfa_steps: _\", \
-            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\" \
+            mfa_step_plan \"mfa_step_plan: _\", client_mtu \"client_mtu: _\", auto_connect \
             FROM location WHERE pubkey = $1",
             pubkey
         )
@@ -590,18 +595,42 @@ impl Location<Id> {
         Ok(())
     }
 
+    pub async fn set_auto_connect(
+        pool: &DbPool,
+        location_id: Id,
+        auto_connect: bool,
+    ) -> Result<(), Error> {
+        // immediate lock so two concurrent requests can't both pass the all traffic check
+        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut location = Self::find_by_id(&mut *transaction, location_id)
+            .await?
+            .ok_or(Error::NotFound)?;
+        if auto_connect {
+            let context = AutoConnectContext::load(&mut transaction).await?;
+            if let Some(block) = context.block(&location) {
+                return Err(Error::InvalidInput(block.reason().into()));
+            }
+        }
+        location.auto_connect = auto_connect;
+        location.save(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     /// Persist the route-all-traffic flag for a location, rejecting the update if
     /// the owning instance's [`ClientTrafficPolicy`] forbids the requested value.
+    /// Returns whether auto-connect was turned off to avoid an all traffic collision.
     pub async fn update_routing(
         pool: &DbPool,
         location_id: Id,
         route_all_traffic: bool,
-    ) -> Result<(), Error> {
-        let mut location = Self::find_by_id(pool, location_id)
+    ) -> Result<bool, Error> {
+        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut location = Self::find_by_id(&mut *transaction, location_id)
             .await?
             .ok_or(Error::NotFound)?;
 
-        let instance = Instance::find_by_id(pool, location.instance_id)
+        let instance = Instance::find_by_id(&mut *transaction, location.instance_id)
             .await?
             .ok_or(Error::NotFound)?;
 
@@ -621,8 +650,21 @@ impl Location<Id> {
         }
 
         location.route_all_traffic = route_all_traffic;
-        location.save(pool).await?;
-        Ok(())
+        let auto_connect_disabled = location.auto_connect
+            && AutoConnectContext::load(&mut transaction)
+                .await?
+                .block(&location)
+                .is_some();
+        if auto_connect_disabled {
+            info!(
+                "Location {location} now routes all traffic while another all traffic location \
+                is set to auto-connect, disabling its auto-connect"
+            );
+            location.auto_connect = false;
+        }
+        location.save(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(auto_connect_disabled)
     }
 
     /// Returns a filter value that can be used in SQL queries like `service_location_mode <= ?`
@@ -647,8 +689,9 @@ impl Location<NoId> {
             "INSERT INTO location (instance_id, name, address, pubkey, endpoint, allowed_ips, \
             dns, network_id, route_all_traffic, keepalive_interval, location_mfa_mode, \
             service_location_mode, mfa_method, posture_check_required, mfa_steps, \
-            mfa_step_plan, client_mtu) \
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+            mfa_step_plan, client_mtu, auto_connect) \
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
+            $18) \
             RETURNING id \"id!\"",
             self.instance_id,
             self.name,
@@ -667,6 +710,7 @@ impl Location<NoId> {
             self.mfa_steps,
             self.mfa_step_plan,
             self.client_mtu,
+            self.auto_connect,
         )
         .fetch_one(executor)
         .await?;
@@ -690,6 +734,7 @@ impl Location<NoId> {
             mfa_steps: self.mfa_steps,
             mfa_step_plan: self.mfa_step_plan,
             client_mtu: self.client_mtu,
+            auto_connect: self.auto_connect,
         })
     }
 }
@@ -704,6 +749,101 @@ impl<I> Location<I> {
     pub fn is_service_location(&self) -> bool {
         self.service_location_mode != ServiceLocationMode::Disabled
             && self.location_mfa_mode == LocationMfaMode::Disabled
+    }
+
+    /// Matches the routes `routed_networks` installs, so default routes in `allowed_ips` count.
+    /// Service locations ignore `route_all_traffic`, the daemon routes their `allowed_ips` as sent.
+    pub fn routes_all_traffic(&self, policy: &ClientTrafficPolicy) -> bool {
+        let forced = !self.is_service_location()
+            && match policy {
+                ClientTrafficPolicy::ForceAllTraffic => true,
+                ClientTrafficPolicy::DisableAllTraffic => false,
+                ClientTrafficPolicy::None => self.route_all_traffic,
+            };
+        crate::routed_networks(&self.address, &self.allowed_ips, forced)
+            .iter()
+            .any(crate::is_default_route)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoConnectBlock {
+    Mfa,
+    ServiceLocation,
+    AllTrafficTaken,
+}
+
+impl AutoConnectBlock {
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Mfa => "Locations with MFA can't auto-connect.",
+            Self::ServiceLocation => "Service locations can't auto-connect.",
+            Self::AllTrafficTaken => {
+                "Another all traffic location is already set to auto-connect or managed by the \
+                service."
+            }
+        }
+    }
+}
+
+/// Snapshot of all instances' locations, since all traffic routes collide machine-wide.
+pub struct AutoConnectContext {
+    policies: HashMap<Id, ClientTrafficPolicy>,
+    locations: Vec<Location<Id>>,
+}
+
+impl AutoConnectContext {
+    pub async fn load(connection: &mut SqliteConnection) -> Result<Self, Error> {
+        let policies = Instance::all(&mut *connection)
+            .await?
+            .into_iter()
+            .map(|instance| (instance.id, instance.client_traffic_policy))
+            .collect();
+        let locations = Location::all(&mut *connection, true).await?;
+        Ok(Self {
+            policies,
+            locations,
+        })
+    }
+
+    #[must_use]
+    pub fn locations(&self) -> &[Location<Id>] {
+        &self.locations
+    }
+
+    #[must_use]
+    pub fn routes_all_traffic(&self, location: &Location<Id>) -> bool {
+        self.policies
+            .get(&location.instance_id)
+            .is_some_and(|policy| location.routes_all_traffic(policy))
+    }
+
+    /// Checks `location` as given, so callers can pass unsaved changes.
+    #[must_use]
+    pub fn block(&self, location: &Location<Id>) -> Option<AutoConnectBlock> {
+        if location.mfa_enabled() {
+            return Some(AutoConnectBlock::Mfa);
+        }
+        if location.service_location_mode != ServiceLocationMode::Disabled {
+            return Some(AutoConnectBlock::ServiceLocation);
+        }
+        let taken = self.routes_all_traffic(location)
+            && self.locations.iter().any(|other| {
+                other.id != location.id
+                    && (other.auto_connect || other.is_service_location())
+                    && self.routes_all_traffic(other)
+            });
+        taken.then_some(AutoConnectBlock::AllTrafficTaken)
+    }
+
+    /// Locations set to auto-connect that can't, which must never stay saved.
+    pub fn invalid(&self) -> impl Iterator<Item = (&Location<Id>, AutoConnectBlock)> {
+        self.locations
+            .iter()
+            .filter(|location| location.auto_connect)
+            .filter_map(|location| self.block(location).map(|block| (location, block)))
     }
 }
 
@@ -728,6 +868,7 @@ impl From<Location<Id>> for Location {
             mfa_steps: location.mfa_steps,
             mfa_step_plan: location.mfa_step_plan,
             client_mtu: location.client_mtu,
+            auto_connect: location.auto_connect,
         }
     }
 }

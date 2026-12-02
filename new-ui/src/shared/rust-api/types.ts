@@ -120,6 +120,7 @@ export const TauriCommand = {
   LocationInterfaceDetails: 'location_interface_details',
   UpdateLocationRouting: 'update_location_routing',
   SetLocationMfaStepPlan: 'set_location_mfa_step_plan',
+  SetLocationAutoConnect: 'set_location_auto_connect',
   // Connections
   Connect: 'connect',
   CheckCanConnect: 'check_can_connect',
@@ -147,6 +148,7 @@ export const TauriCommand = {
   TakePendingAddInstance: 'take_pending_add_instance',
   GetPlatformHeader: 'get_platform_header',
   GetLatestAppVersion: 'get_latest_app_version',
+  StartUpdate: 'start_update',
   GetClientBuildVersion: 'get_client_build_version',
   OpenLink: 'open_link',
   StartGlobalLogWatcher: 'start_global_logwatcher',
@@ -163,6 +165,9 @@ export const TauriCommand = {
   GetSessionState: 'get_session_state',
   PatchSessionState: 'patch_session_state',
   CloseWelcomeWindow: 'close_welcome_window',
+  StartDeviceVerification: 'start_device_verification',
+  GetDeviceVerificationCode: 'get_device_verification_code',
+  CancelDeviceVerification: 'cancel_device_verification',
 } as const;
 
 export type TauriCommand = (typeof TauriCommand)[keyof typeof TauriCommand];
@@ -198,6 +203,8 @@ export const TauriEvent = {
   MfaConfigFido2Touch: 'mfa-config-fido2-touch',
   TunnelsDisabled: 'tunnel-disabled-by-policy',
   TunnelsEnabled: 'tunnel-enabled-by-policy',
+  DeviceVerificationResolved: 'device-verification-resolved',
+  DeviceVerificationError: 'device-verification-error',
   // The compact view emits this event to the full view.
   RouteConflict: 'route-conflict',
   SystemExtensionRequired: 'system-extension-required',
@@ -287,6 +294,14 @@ export type AppConfig = {
 
 export type AppConfigPatch = Partial<AppConfig>;
 
+export const DeviceStatus = {
+  Unverified: 'unverified',
+  Verified: 'verified',
+  Blocked: 'blocked',
+} as const;
+
+export type DeviceStatusValue = (typeof DeviceStatus)[keyof typeof DeviceStatus];
+
 export type InstanceInfo = {
   id: number;
   name: string;
@@ -310,6 +325,9 @@ export type InstanceInfo = {
   smtp_configured: boolean | null;
   /** Null when Core predates the report, read as available. */
   openid_available: boolean | null;
+  /** Null when Core predates device verification. Every connect is refused while blocked. */
+  device_status: DeviceStatusValue | null;
+  device_verification_available: boolean;
 };
 
 /** What Core accepts, static per Core version. Offer only what this client also drives. */
@@ -343,7 +361,20 @@ export type LocationInfo = {
   posture_check_required: boolean;
   mfa_steps: MfaStep[];
   mfa_step_plan: MfaMethodValue[];
+  auto_connect: boolean;
+  auto_connect_blocked: AutoConnectBlockValue | null;
+  /** Effective under the instance's traffic policy, unlike `route_all_traffic`. */
+  routes_all_traffic: boolean;
 };
+
+export const AutoConnectBlock = {
+  Mfa: 'mfa',
+  ServiceLocation: 'service_location',
+  AllTrafficTaken: 'all_traffic_taken',
+} as const;
+
+export type AutoConnectBlockValue =
+  (typeof AutoConnectBlock)[keyof typeof AutoConnectBlock];
 
 export type LocationStats = {
   collected_at: number;
@@ -500,6 +531,13 @@ export type SetLocationMfaStepPlanArgs = {
   mfaStepPlan: MfaMethodValue[];
 };
 
+export type SetLocationAutoConnectArgs = {
+  locationId: number;
+  autoConnect: boolean;
+};
+
+export type AutoConnectDisabled = boolean;
+
 export type OverviewViewSelection = {
   kind: 'instance' | 'tunnel';
   id: number;
@@ -645,4 +683,61 @@ export type UpdateInstanceRequest = { instanceId: number; url: string; token: st
 export type UpdateInstanceResult = {
   error?: string;
   errorKind?: EnrollmentErrorKind;
+};
+
+/** 'unknown' is an outcome from a newer Core, wait on it like 'pending'. */
+export type DeviceVerificationOutcome =
+  | 'pending'
+  | 'verified'
+  | 'blocked'
+  | 'cancelled'
+  | 'expired'
+  | 'unknown';
+
+export type DeviceVerificationCode = {
+  code: string;
+  /** Seconds, ask for a new code when it runs out. */
+  expires_in: number;
+};
+
+export type DeviceVerificationInfo = {
+  session_id: number;
+  digits: number;
+  /** Seconds. */
+  period: number;
+  /** Unix timestamp in seconds. */
+  expires_at: number;
+  code: DeviceVerificationCode;
+};
+
+/** Commands reject with it as a JSON string, see parseDeviceVerificationError. */
+export type DeviceVerificationError =
+  | { type: 'network'; message: string }
+  | { type: 'license_required' }
+  /** The device was removed or enrolled again. */
+  | { type: 'device_token_invalid' }
+  | { type: 'user_inactive' }
+  | { type: 'device_blocked' }
+  /** The session is gone, start a new one. */
+  | { type: 'session_not_found' }
+  | { type: 'unsupported_algorithm' }
+  | { type: 'invalid_response'; message: string }
+  | { type: 'proxy'; status: number; message: string }
+  | { type: 'cancelled' }
+  /** Codes are asked for after the session ended, it carries the outcome the event had. */
+  | { type: 'resolved'; outcome: DeviceVerificationOutcome; resolved_at: number | null }
+  | { type: 'other'; message: string };
+
+export type DeviceVerificationResolvedPayload = {
+  instance_id: number;
+  session_id: number;
+  outcome: DeviceVerificationOutcome;
+  /** Unix timestamp in seconds, set only for an administrator decision. */
+  resolved_at: number | null;
+};
+
+export type DeviceVerificationErrorPayload = {
+  instance_id: number;
+  session_id: number;
+  error: DeviceVerificationError;
 };

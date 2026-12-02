@@ -1,5 +1,6 @@
 pub mod config;
 pub mod daemon;
+mod device_identity;
 pub mod error;
 pub mod utils;
 
@@ -7,6 +8,10 @@ pub mod utils;
 mod ipv6_block;
 #[cfg(windows)]
 pub mod named_pipe;
+#[cfg(windows)]
+pub mod updater;
+#[cfg(windows)]
+mod win_util;
 #[cfg(windows)]
 pub mod windows;
 
