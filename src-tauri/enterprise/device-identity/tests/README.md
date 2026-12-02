@@ -58,8 +58,9 @@ either certificate it uses ECC P-256 and returns an empty certificate list. Othe
 read errors are propagated. A certificate whose public key differs from the default
 EK is unsupported. Manufacturer-specific templates and nonces are not handled.
 
-Only the EK certificate from NV is currently returned. The backend does not fetch CA
-certificates or contact manufacturer services.
+The backend returns the EK certificate and any readable issuer chain in the TCG
+NV certificate-chain range. It does not fetch CA certificates or contact manufacturer
+services.
 
 `swtpm` is the preferred fixture. The backend reads `TSS2_TCTI`, defaulting
 to `device:/dev/tpmrm0`. To select an emulator:
@@ -68,8 +69,14 @@ to `device:/dev/tpmrm0`. To select an emulator:
 export TSS2_TCTI='swtpm:host=127.0.0.1,port=2321'
 ```
 
-This test suite does not start an emulator, provision a persistent EK handle, or
-configure OS permissions. These are responsibilities of the runner and backend.
+The general hardware tests do not start an emulator, provision a persistent EK
+handle, or configure OS permissions. The Linux EK chain contract test starts its
+own isolated `swtpm` and does not use a physical TPM. With `swtpm`, its TSS2 TCTI
+module and the OpenSSL CLI installed, run:
+
+```sh
+cargo test -p defguard-client-device-identity --test linux_ek_chain --locked -- --ignored
+```
 
 The Linux key-creation test reloads both keys in new TPM contexts using only the
 returned blobs and SRK input template, checks their profiles, and uses empty
