@@ -30,11 +30,11 @@ tempfile.workspace = true
 defguard-client-posture = { path = "../posture" }
 
 [target.'cfg(windows)'.dependencies]
-known-folders = "1.4"
-windows = "0.62"
-windows-acl = "0.3"
-windows-service = "0.8"
-windows-sys = "0.61"
+known-folders.workspace = true
+windows.workspace = true
+windows-acl.workspace = true
+windows-service.workspace = true
+windows-sys.workspace = true
 
 [lints]
 workspace = true
