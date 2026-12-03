@@ -16,12 +16,13 @@ use defguard_client_core::{
     error::Error,
     into_location,
 };
-use defguard_client_proto::defguard::client::v1::ServiceLocation;
 #[cfg(not(target_os = "macos"))]
 use defguard_client_proto::defguard::client::v1::{
     DeleteServiceLocationsRequest, SaveServiceLocationsRequest,
 };
-use defguard_client_proto::defguard::client_types::DeviceConfigResponse;
+use defguard_client_proto::defguard::{
+    client::v1::ServiceLocation, client_types::DeviceConfigResponse,
+};
 use defguard_client_service_locations::to_service_location;
 use sqlx::{Sqlite, SqliteExecutor, Transaction};
 

@@ -1,4 +1,5 @@
 use std::{
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -300,9 +301,7 @@ impl Daemon {
         proof: Result<identity::AttestationChallengeSolution, Status>,
     ) -> Self {
         // A loopback transport exercises the same gRPC contract on both platforms.
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let endpoint =
             Endpoint::from_shared(format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let creates = Arc::new(AtomicUsize::new(0));

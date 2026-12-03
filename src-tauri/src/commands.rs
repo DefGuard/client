@@ -15,6 +15,8 @@ use defguard_client_core::{
     mfa_config::{self, AuthorizeProof, MfaConfigError, MfaConfigSession, SetupProof},
     mfa_contract::MfaContract,
 };
+#[cfg(any(target_os = "linux", windows))]
+use defguard_client_device_attestation::{attest_device, AttestationOutcome};
 use defguard_client_fido2::{pin_policy, Assertion, Fido2Error, PinPolicy, PlatformContext};
 use defguard_client_posture::authorize_posture_session;
 #[cfg(not(target_os = "macos"))]
@@ -1965,7 +1967,7 @@ pub async fn enrollment_create_device(
         |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
         #[cfg(any(target_os = "linux", windows))]
         |instance_id, core_device_id| async move {
-            defguard_client_device_attestation::attest_device(
+            attest_device(
                 &session,
                 &DB_POOL,
                 instance_id,
@@ -1985,8 +1987,7 @@ async fn register_and_save_device<'a>(
     pubkey: String,
     private_key: String,
     apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
-    #[cfg(any(target_os = "linux", windows))]
-    attest: impl AsyncFnOnce(Id, Id) -> defguard_client_device_attestation::AttestationOutcome,
+    #[cfg(any(target_os = "linux", windows))] attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
 ) -> Result<(), String> {
     let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await

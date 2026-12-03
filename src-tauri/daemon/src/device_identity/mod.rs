@@ -5,10 +5,15 @@
 //! Cancelling an RPC does not stop TPM work that is already running, so the task
 //! performing the operation owns the lock until that work finishes.
 
+#[cfg(any(target_os = "linux", windows))]
+use std::{future::Future, sync::Arc};
+
 use defguard_client_proto::defguard::{
     client::v1::{AttestDeviceIdentityRequest, CreateDeviceIdentityResponse},
     device_identity::v2::AttestationChallengeSolution,
 };
+#[cfg(any(target_os = "linux", windows))]
+use tokio::sync::Mutex;
 use tonic::Status;
 
 #[cfg(any(target_os = "linux", windows))]
@@ -18,7 +23,7 @@ mod tpm;
 #[derive(Default)]
 pub(crate) struct DeviceIdentityService {
     #[cfg(any(target_os = "linux", windows))]
-    operation: std::sync::Arc<tokio::sync::Mutex<()>>,
+    operation: Arc<Mutex<()>>,
 }
 
 impl DeviceIdentityService {
@@ -41,9 +46,9 @@ impl DeviceIdentityService {
     async fn run<T, F>(&self, operation: F) -> Result<T, Status>
     where
         T: Send + 'static,
-        F: std::future::Future<Output = Result<T, Status>> + Send + 'static,
+        F: Future<Output = Result<T, Status>> + Send + 'static,
     {
-        let guard = std::sync::Arc::clone(&self.operation).lock_owned().await;
+        let guard = Arc::clone(&self.operation).lock_owned().await;
         // Cancelling an RPC does not stop spawn_blocking, so its task must retain the TPM lock.
         tokio::spawn(async move {
             let _operation = guard;
