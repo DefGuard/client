@@ -9,7 +9,8 @@ base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["cargo", "derive", "env"] }
 ctap-hid-fido2 = "3.6"
-defguard_wireguard_rs = "0.12"
+# defguard_wireguard_rs = "0.12"
+defguard_wireguard_rs = { path = "../../wireguard-rs" }
 dirs-next = "2.0"
 futures-core = "0.3"
 futures-util = "0.3"
@@ -60,7 +61,7 @@ url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 vergen-git2 = { version = "10.1", features = ["build"] }
 webbrowser = "1.2"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32",
     "Win32_System",
     "Win32_System_RemoteDesktop",
@@ -70,7 +71,7 @@ windows = { version = "0.62", features = [
 ] }
 windows-acl = "0.3"
 windows-service = "0.8"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     # Core Win32 types
     "Win32_Foundation",
     # Security descriptors, ACLs, SDDL
