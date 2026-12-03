@@ -28,7 +28,7 @@ use log::{debug, info, warn};
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod integration_tests;
 
 const DAEMON_OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -64,7 +64,7 @@ pub async fn attest_device(
     daemon: DesktopDaemonServiceClient<Channel>,
 ) -> AttestationOutcome {
     debug!("Attesting device {core_device_id} for local instance {instance_id}");
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows)) {
         debug!("Attestation skipped for device {core_device_id}, local instance {instance_id}: unsupported platform");
         return AttestationOutcome::Skipped;
     }

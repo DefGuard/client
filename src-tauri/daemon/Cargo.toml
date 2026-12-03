@@ -23,8 +23,10 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 defguard-client-device-identity = { path = "../enterprise/device-identity" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 netlink-packet-core = "0.9"
 netlink-packet-route = "0.34"
 netlink-sys = "0.9"
