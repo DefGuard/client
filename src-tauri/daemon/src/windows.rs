@@ -109,6 +109,11 @@ fn run_service() -> Result<(), DaemonError> {
         let config: Config = Config::parse();
         let _guard = logging_setup(&config.log_dir, &config.log_level, config.log_max_files)?;
 
+        // Leftover rules from a crash or reboot can make the endpoint unresolvable.
+        if let Err(err) = defguard_wireguard_rs::remove_orphaned_dns_rules() {
+            warn!("Failed to remove DNS rules left behind by previous connections: {err}");
+        }
+
         let default_panic = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             default_panic(info);
