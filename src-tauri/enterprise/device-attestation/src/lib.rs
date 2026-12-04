@@ -6,6 +6,11 @@
 
 use std::time::Duration;
 
+pub use backend::IdentityBackend;
+use defguard_client_core::{
+    database::models::{device_identity::DeviceIdentity, instance::Instance, Id},
+    enrollment::{enrollment_post, EnrollmentError, EnrollmentSession},
+};
 use defguard_client_proto::defguard::{
     client_types::{AttestationFinishResponse, AttestationStartResponse},
     device_identity::v2::{
@@ -13,16 +18,9 @@ use defguard_client_proto::defguard::{
         AttestationIdentity, AttestationStatus, IdentityErrorCode,
     },
 };
+use log::{debug, info, warn};
 use serde_json::json;
 use sqlx::SqlitePool;
-
-use defguard_client_core::{
-    database::models::{device_identity::DeviceIdentity, instance::Instance, Id},
-    enrollment::{enrollment_post, EnrollmentError, EnrollmentSession},
-};
-use log::{debug, info, warn};
-
-pub use backend::IdentityBackend;
 
 #[cfg(target_os = "macos")]
 mod app_attest;

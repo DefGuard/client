@@ -1,8 +1,9 @@
+use sqlx::types::Json;
+
 use super::*;
 use crate::database::models::location::{
     legacy_mfa_steps, LocationMfaMode, LocationMfaStep, LocationMfaStepMethod, ServiceLocationMode,
 };
-use sqlx::types::Json;
 
 fn test_location(location_mfa_mode: LocationMfaMode) -> Location<Id> {
     Location {

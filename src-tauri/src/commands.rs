@@ -1971,14 +1971,7 @@ pub async fn enrollment_create_device(
             let backend = DAEMON_CLIENT.clone();
             #[cfg(target_os = "macos")]
             let backend = defguard_client_device_attestation::IdentityBackend::AppAttest;
-            attest_device(
-                &session,
-                &DB_POOL,
-                instance_id,
-                core_device_id,
-                backend,
-            )
-            .await
+            attest_device(&session, &DB_POOL, instance_id, core_device_id, backend).await
         },
     )
     .await
@@ -1991,7 +1984,8 @@ async fn register_and_save_device<'a>(
     pubkey: String,
     private_key: String,
     apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))] attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
 ) -> Result<(), String> {
     let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await

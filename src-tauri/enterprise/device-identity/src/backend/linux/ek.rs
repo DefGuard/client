@@ -1,4 +1,5 @@
 use picky_asn1_x509::{Certificate, SubjectPublicKeyInfo};
+use tracing::{debug, warn};
 use tss_esapi::{
     abstraction::{ek, nv::max_nv_buffer_size, AsymmetricAlgorithmSelection},
     constants::{response_code::Tss2ResponseCodeKind, CapabilityType},
@@ -8,8 +9,6 @@ use tss_esapi::{
     traits::Marshall,
     Context, Error, WrapperErrorKind,
 };
-
-use tracing::{debug, warn};
 
 use super::tpm_error;
 use crate::{
