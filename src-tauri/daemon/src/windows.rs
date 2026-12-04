@@ -31,6 +31,35 @@ use crate::{
 
 static SERVICE_NAME: &str = "DefguardService";
 const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
+/// How long a stop waits for interfaces to be torn down. Each can take a few seconds, as its DNS
+/// records are deleted first. Whatever is left is cleaned up when the service starts again.
+const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Why the service stops.
+enum Exit {
+    /// Asked to stop.
+    Stop,
+    /// A task the service can't run without has ended.
+    Failed,
+}
+
+/// A status to report to the service control manager.
+fn status(
+    current_state: ServiceState,
+    controls_accepted: ServiceControlAccept,
+    checkpoint: u32,
+    wait_hint: Duration,
+) -> ServiceStatus {
+    ServiceStatus {
+        service_type: SERVICE_TYPE,
+        current_state,
+        controls_accepted,
+        exit_code: ServiceExitCode::Win32(0),
+        checkpoint,
+        wait_hint,
+        process_id: None,
+    }
+}
 
 pub fn run() -> Result<(), windows_service::Error> {
     // Register generated `ffi_service_main` with the system and start the service, blocking
@@ -48,8 +77,8 @@ pub fn service_main(_arguments: Vec<OsString>) {
 }
 
 fn run_service() -> Result<(), DaemonError> {
-    // Create a channel to be able to poll a stop event from the service worker loop.
-    let (shutdown_tx, shutdown_rx) = mpsc::channel::<u32>();
+    // Create a channel to be able to wait for a stop event from the service worker.
+    let (shutdown_tx, shutdown_rx) = mpsc::channel::<Exit>();
     let shutdown_tx_server = shutdown_tx.clone();
     let shutdown_tx_reconciler = shutdown_tx.clone();
 
@@ -64,9 +93,10 @@ fn run_service() -> Result<(), DaemonError> {
             // control manager. Always return NoError even if not implemented.
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
 
-            // Handle stop
-            ServiceControl::Stop => {
-                let _ = shutdown_tx.send(1);
+            // Pre-shutdown arrives before the OS stops services, with time to tear interfaces down.
+            // Shutdown isn't accepted, but handled the same in case it is ever delivered.
+            ServiceControl::Stop | ServiceControl::Preshutdown | ServiceControl::Shutdown => {
+                let _ = shutdown_tx.send(Exit::Stop);
                 ServiceControlHandlerResult::NoError
             }
 
@@ -96,15 +126,14 @@ fn run_service() -> Result<(), DaemonError> {
     let rt = Runtime::new();
 
     if let Ok(runtime) = rt {
-        status_handle.set_service_status(ServiceStatus {
-            service_type: SERVICE_TYPE,
-            current_state: ServiceState::Running,
-            controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::POWER_EVENT,
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::default(),
-            process_id: None,
-        })?;
+        status_handle.set_service_status(status(
+            ServiceState::Running,
+            ServiceControlAccept::STOP
+                | ServiceControlAccept::PRESHUTDOWN
+                | ServiceControlAccept::POWER_EVENT,
+            0,
+            Duration::default(),
+        ))?;
 
         let config: Config = Config::parse();
         let _guard = logging_setup(&config.log_dir, &config.log_level, config.log_max_files)?;
@@ -160,12 +189,18 @@ fn run_service() -> Result<(), DaemonError> {
             wake_reconciler.clone(),
             SERVICE_LOCATION_RECONCILE_INTERVAL,
         ));
+        // Stopped before tearing down, so it can't bring service locations back up meanwhile.
+        let reconciler_abort = reconciler_handle.abort_handle();
         runtime.spawn(async move {
             match reconciler_handle.await {
                 Ok(()) => error!("Service location reconciler ended unexpectedly"),
+                Err(err) if err.is_cancelled() => {
+                    debug!("Service location reconciler stopped");
+                    return;
+                }
                 Err(err) => error!("Service location reconciler task failed: {err}"),
             }
-            let _ = shutdown_tx_reconciler.send(2);
+            let _ = shutdown_tx_reconciler.send(Exit::Failed);
         });
 
         // Spawn login/logoff monitoring on a dedicated OS thread so the blocking
@@ -181,44 +216,58 @@ fn run_service() -> Result<(), DaemonError> {
 
         // Spawn the main gRPC server task
         let service_location_manager_clone = service_location_manager.clone();
-        runtime.spawn(async move {
-            let result = run_server(config, service_location_manager_clone).await;
+        let (server_shutdown_tx, server_shutdown_rx) = tokio::sync::oneshot::channel();
+        let server_handle = runtime.spawn(async move {
+            let result =
+                run_server(config, service_location_manager_clone, server_shutdown_rx).await;
 
-            let signal = if result.is_err() {
-                error!("Server task ended with error: {:?}", result.err());
-                2
-            } else {
-                warn!("Server task ended without an error.");
-                1
+            let exit = match result {
+                Err(err) => {
+                    error!("Server task ended with error: {err:?}");
+                    Exit::Failed
+                }
+                Ok(()) => {
+                    warn!("Server task ended without an error.");
+                    Exit::Stop
+                }
             };
 
-            let _ = shutdown_tx_server.send(signal);
+            let _ = shutdown_tx_server.send(exit);
         });
 
-        loop {
-            // Poll shutdown event.
-            match shutdown_rx.recv_timeout(Duration::from_secs(1)) {
-                // Break the loop either upon stop or channel disconnect
-                Ok(1) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Ok(2) => {
-                    panic!("Server has stopped working.")
-                }
-                Ok(_) => break,
+        // Blocks until a stop is requested or something fails; a closed channel means stop.
+        let failed = matches!(shutdown_rx.recv(), Ok(Exit::Failed));
 
-                // Continue work if no events were received within the timeout
-                Err(mpsc::RecvTimeoutError::Timeout) => (),
-            }
+        // Tear the interfaces down before reporting the service stopped: the OS may power off
+        // right after, and DNS rules left behind break name resolution until the next start.
+        status_handle.set_service_status(status(
+            ServiceState::StopPending,
+            ServiceControlAccept::empty(),
+            1,
+            TEARDOWN_TIMEOUT,
+        ))?;
+        reconciler_abort.abort();
+        let _ = server_shutdown_tx.send(());
+        if runtime
+            .block_on(tokio::time::timeout(TEARDOWN_TIMEOUT, server_handle))
+            .is_err()
+        {
+            error!(
+                "Interfaces weren't torn down within {TEARDOWN_TIMEOUT:?}, stopping anyway. Their \
+                DNS rules are removed when the service starts again."
+            );
         }
 
-        status_handle.set_service_status(ServiceStatus {
-            service_type: SERVICE_TYPE,
-            current_state: ServiceState::Stopped,
-            controls_accepted: ServiceControlAccept::empty(),
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::default(),
-            process_id: None,
-        })?;
+        if failed {
+            panic!("Server has stopped working.")
+        }
+
+        status_handle.set_service_status(status(
+            ServiceState::Stopped,
+            ServiceControlAccept::empty(),
+            0,
+            Duration::default(),
+        ))?;
     }
 
     Ok(())
