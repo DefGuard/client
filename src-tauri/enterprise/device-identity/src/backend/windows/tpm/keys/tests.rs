@@ -128,3 +128,52 @@ fn test_persistent_srk_is_checked_before_loading_child_keys() {
     .unwrap();
     assert!(transport.0.is_empty());
 }
+
+#[test]
+fn test_identity_creation_does_not_fall_back_to_owner_when_windows_srk_is_missing() {
+    use tpm2_protocol::{
+        data::{TpmCc, TpmSt},
+        frame::TpmCommand,
+    };
+
+    use super::super::test_response_frame;
+
+    struct MissingParent(bool);
+
+    impl Transport for MissingParent {
+        fn submit(&mut self, command: &[u8]) -> Result<Vec<u8>, DeviceIdentityError> {
+            assert!(!self.0, "unexpected TPM command after ReadPublic failed");
+            self.0 = true;
+            assert_eq!(
+                TpmCommand::cast(command).unwrap().cc().unwrap(),
+                TpmCc::ReadPublic
+            );
+            assert_eq!(&command[10..14], &WINDOWS_SRK.to_be_bytes());
+            // TPM_RC_HANDLE for the first command handle.
+            Ok(test_response_frame(TpmSt::NoSessions, 0x18b, &[]))
+        }
+    }
+
+    let mut transport = MissingParent(false);
+    assert!(matches!(
+        create(&mut transport, true),
+        Err(DeviceIdentityError::Unsupported)
+    ));
+    assert!(transport.0);
+}
+
+#[test]
+#[ignore = "Requires a Windows TPM"]
+fn test_created_keys_reload_in_fresh_tbs_connection() {
+    use super::super::{create_identity, tbs::TbsTransport};
+
+    let identity = create_identity().expect("create TPM identity");
+    let mut transport = TbsTransport::open().expect("open a fresh TBS context");
+    with_key_under_srk(
+        &mut transport,
+        &identity.storage_parent,
+        &identity.ak,
+        |transport, srk, _| with_loaded_key(transport, srk, &identity.identity_key, |_, _| Ok(())),
+    )
+    .expect("reload both keys under the saved SRK");
+}
