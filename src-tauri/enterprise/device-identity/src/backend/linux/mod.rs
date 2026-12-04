@@ -239,6 +239,7 @@ fn create_tpm_identity(context: &mut Context) -> Result<TpmIdentity, DeviceIdent
             Ok(TpmIdentity {
                 ek,
                 srk_template,
+                windows_srk_name: Vec::new(),
                 ak,
                 identity_key,
             })

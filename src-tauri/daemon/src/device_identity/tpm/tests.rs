@@ -14,6 +14,7 @@ fn material() -> ipc::DeviceIdentityMaterial {
                     certificate_chain_der: vec![vec![3], vec![4]],
                 }),
                 srk_template: vec![5],
+                windows_srk_name: Vec::new(),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![6],
                     private: vec![7],
@@ -35,6 +36,7 @@ fn identity() -> backend::Identity {
             certificate_chain_der: vec![vec![3], vec![4]],
         },
         srk_template: vec![5],
+        windows_srk_name: Vec::new(),
         ak: backend::TpmKeyBlobs {
             public: vec![6],
             private: vec![7],
@@ -68,6 +70,19 @@ fn test_identity_ipc_preserves_all_caller_owned_material() {
     let encoded = encode_identity(identity()).unwrap();
     assert!(encoded == material());
     assert_eq!(decode_identity(material()).unwrap(), identity());
+}
+
+#[cfg(windows)]
+#[test]
+fn test_identity_ipc_preserves_windows_srk_name_without_a_template() {
+    let mut material = material();
+    let Some(ipc::device_identity_material::Backend::Tpm(tpm)) = &mut material.backend else {
+        unreachable!();
+    };
+    tpm.srk_template.clear();
+    tpm.windows_srk_name = [vec![0, 0x0b], vec![1; 32]].concat();
+    let identity = decode_identity(material.clone()).unwrap();
+    assert!(encode_identity(identity).unwrap() == material);
 }
 
 #[test]
@@ -324,7 +339,10 @@ async fn test_create_identity_rpc_returns_complete_material_and_matching_public_
     assert_eq!(public.ek_certificate_chain_der, ek.certificate_chain_der);
     assert_eq!(public.ak_public, ak.public);
     assert!(!ek.template.is_empty());
-    assert!(!identity.srk_template.is_empty());
+    assert_ne!(
+        identity.srk_template.is_empty(),
+        identity.windows_srk_name.is_empty()
+    );
     assert!(!ak.private.is_empty());
     let key = identity.identity_key.unwrap();
     assert!(!key.public.is_empty());

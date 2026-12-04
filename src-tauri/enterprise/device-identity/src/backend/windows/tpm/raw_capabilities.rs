@@ -314,16 +314,28 @@ impl Properties {
             .map(|property| property.value)
     }
 
-    pub(super) fn check_hierarchy_auth(&self) -> Result<(), DeviceIdentityError> {
+    pub(super) fn owner_auth_set(&self) -> Result<bool, DeviceIdentityError> {
+        Ok(self.permanent_flags()? & OWNER_AUTH_SET != 0)
+    }
+
+    pub(super) fn check_hierarchy_auth(
+        &self,
+        needs_owner: bool,
+    ) -> Result<(), DeviceIdentityError> {
+        let flags = self.permanent_flags()?;
+        if flags & ENDORSEMENT_AUTH_SET != 0 || (needs_owner && flags & OWNER_AUTH_SET != 0) {
+            return Err(DeviceIdentityError::Unsupported);
+        }
+        Ok(())
+    }
+
+    fn permanent_flags(&self) -> Result<u32, DeviceIdentityError> {
         let permanent = self
             .variable
             .iter()
             .find(|property| property.id == TpmPt::Permanent.value())
             .ok_or(DeviceIdentityError::BackendFailure)?;
-        if permanent.value & (OWNER_AUTH_SET | ENDORSEMENT_AUTH_SET) != 0 {
-            return Err(DeviceIdentityError::Unsupported);
-        }
-        Ok(())
+        Ok(permanent.value)
     }
 }
 
@@ -627,7 +639,7 @@ mod tests {
             };
 
             let properties = read_properties(&mut transport).expect("property pages");
-            assert_eq!(properties.check_hierarchy_auth(), expected_auth);
+            assert_eq!(properties.check_hierarchy_auth(true), expected_auth);
             assert_eq!(properties.nv_buffer_max(), Some(512));
             assert_eq!(transport.requested_properties, [0x100, 0x200]);
             assert!(transport.responses.is_empty());
@@ -646,7 +658,7 @@ mod tests {
 
         let properties = read_properties(&mut transport).expect("property pages");
         assert_eq!(
-            properties.check_hierarchy_auth(),
+            properties.check_hierarchy_auth(true),
             Err(DeviceIdentityError::BackendFailure)
         );
         assert_eq!(properties.nv_buffer_max(), None);

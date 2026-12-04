@@ -208,6 +208,7 @@ fn identity_fixture() -> Identity {
             certificate_chain_der: vec![vec![4], vec![5]],
         },
         srk_template: vec![6],
+        windows_srk_name: Vec::new(),
         ak: TpmKeyBlobs {
             public: vec![7, 8],
             private: vec![9],

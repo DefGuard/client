@@ -165,10 +165,14 @@ impl DeviceIdentity {
                 "EK, AK and identity key material are required",
             ));
         };
+        if identity.srk_template.is_empty() == identity.windows_srk_name.is_empty() {
+            return Err(DeviceIdentityError::InvalidState(
+                "Expected one TPM storage parent",
+            ));
+        }
         if [
             &ek.template,
             &ek.public,
-            &identity.srk_template,
             &ak.public,
             &ak.private,
             &key.public,

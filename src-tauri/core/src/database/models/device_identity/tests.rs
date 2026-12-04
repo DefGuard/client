@@ -31,6 +31,7 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
                     certificate_chain_der: vec![vec![seed, 2], vec![seed, 3]],
                 }),
                 srk_template: vec![seed, 4],
+                windows_srk_name: Vec::new(),
                 ak: Some(TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
