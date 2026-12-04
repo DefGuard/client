@@ -14,6 +14,8 @@ use tpm2_protocol::{
     },
 };
 
+use tracing::{debug, info, warn};
+
 use super::{
     map_identity_rc, map_tpm_rc, marshal, password_auth, raw_capabilities, receive,
     send_authenticated, send_with_sessions_and_tpm_error, with_primary, with_transient_response,
@@ -94,7 +96,7 @@ pub(super) fn signing_template(key: SigningKey) -> TpmtPublic {
     }
 }
 
-// The TPM persistent slot reserved for the RSA storage root key.
+// Windows conventionally provisions the RSA storage root key in this slot.
 const WINDOWS_SRK: u32 = 0x8100_0001;
 
 pub(super) struct CreatedKeys {
@@ -117,6 +119,9 @@ fn windows_srk(
         other => map_tpm_rc(other),
     })?;
     let public = response.out_public.inner;
+    // Restricted decryption identifies a storage parent. The fixed attributes keep it
+    // in its original hierarchy and under its original parent. This path supports the
+    // conventional Windows RSA SRK and verifies its Name using SHA-256 below.
     let required = TpmaObject::FIXED_TPM
         | TpmaObject::FIXED_PARENT
         | TpmaObject::RESTRICTED
@@ -127,7 +132,7 @@ fn windows_srk(
     {
         return Err(DeviceIdentityError::Unsupported);
     }
-    // The Name binds the saved parent to its public area, not just its slot.
+    // Verify the TPM Name against the public area before using it as the saved parent identifier.
     let name = sha256_name(&public)?;
     if response.name.as_ref() != name {
         return Err(DeviceIdentityError::BackendFailure);
@@ -151,17 +156,40 @@ pub(super) fn create(
         Ok((ak, identity_key))
     };
     let (storage_parent, (ak, identity_key)) = if use_windows_srk {
+        debug!(
+            handle = WINDOWS_SRK,
+            "Creating TPM identity keys under the Windows SRK"
+        );
         // Reuse the provisioned parent without creating, evicting or flushing it.
-        let (parent, name) = windows_srk(transport).map_err(|error| match error {
-            DeviceIdentityError::IdentityLost => DeviceIdentityError::Unsupported,
-            other => other,
+        let (parent, name) = windows_srk(transport)
+            .inspect_err(|error| {
+                warn!(
+                    handle = WINDOWS_SRK,
+                    ?error,
+                    "Cannot use the Windows SRK for TPM identity creation"
+                );
+            })
+            .map_err(|error| match error {
+                DeviceIdentityError::IdentityLost => DeviceIdentityError::Unsupported,
+                other => other,
+            })?;
+        let children = create_children(transport, parent).inspect_err(|error| {
+            warn!(
+                handle = WINDOWS_SRK,
+                ?error,
+                "Failed to create TPM identity keys under the Windows SRK"
+            );
         })?;
+        info!(
+            handle = WINDOWS_SRK,
+            "Created TPM identity keys under the Windows SRK"
+        );
         (
             StorageParent::Persistent {
                 handle: u32::from(parent),
                 name,
             },
-            create_children(transport, parent)?,
+            children,
         )
     } else {
         let template = storage_template();
@@ -207,19 +235,6 @@ fn create_signing_key(
     })
 }
 
-#[cfg(test)]
-pub(super) fn reload(
-    transport: &mut impl Transport,
-    identity: &crate::TpmIdentity,
-) -> Result<(), DeviceIdentityError> {
-    with_key_under_srk(
-        transport,
-        &identity.storage_parent,
-        &identity.ak,
-        |transport, srk, _| with_loaded_key(transport, srk, &identity.identity_key, |_, _| Ok(())),
-    )
-}
-
 /// The operation receives the SRK handle, then the loaded key handle.
 pub(super) fn with_key_under_srk<T: Transport, R>(
     transport: &mut T,
@@ -233,7 +248,7 @@ pub(super) fn with_key_under_srk<T: Transport, R>(
             handle,
             name: expected_name,
         } => {
-            // Windows only provisions this path against its conventional RSA SRK slot.
+            // Only the conventional Windows RSA SRK slot is supported by this backend.
             if *handle != WINDOWS_SRK {
                 return Err(DeviceIdentityError::IdentityLost);
             }

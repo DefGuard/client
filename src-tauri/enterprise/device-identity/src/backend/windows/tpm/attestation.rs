@@ -37,7 +37,8 @@ pub(in super::super) fn attest(
         .map_err(|_| DeviceIdentityError::InvalidChallenge)?;
     let ek_template = ek::decode_stored_template(&identity.ek.template)?;
     let mut transport = tbs::TbsTransport::open()?;
-    raw_capabilities::read_properties(&mut transport)?.check_hierarchy_auth(false)?;
+    // Reusing a persistent SRK does not authorize recreation of the EK.
+    raw_capabilities::read_properties(&mut transport)?.require_empty_endorsement_auth()?;
 
     let (activation_secret, evidence) = keys::with_key_under_srk(
         &mut transport,

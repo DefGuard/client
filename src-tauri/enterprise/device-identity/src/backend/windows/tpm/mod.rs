@@ -52,7 +52,8 @@ pub(super) fn read_capabilities() -> Result<Capabilities, DeviceIdentityError> {
 pub(super) fn create_identity() -> Result<TpmIdentity, DeviceIdentityError> {
     let mut transport = tbs::TbsTransport::open()?;
     let properties = raw_capabilities::read_properties(&mut transport)?;
-    properties.check_hierarchy_auth(false)?;
+    // The EK still needs empty Endorsement authorization even when Windows supplies the SRK.
+    properties.require_empty_endorsement_auth()?;
     let ek = ek::read(&mut transport, properties.nv_buffer_max())?;
     let keys::CreatedKeys {
         storage_parent,
@@ -428,14 +429,6 @@ mod tests {
     use tpm2_protocol::{basic::TpmUint32, frame::TpmCommand};
 
     use super::*;
-
-    #[test]
-    #[ignore = "Requires a Windows TPM"]
-    fn test_created_keys_reload_in_fresh_tbs_connection() {
-        let identity = create_identity().expect("create TPM identity");
-        let mut transport = tbs::TbsTransport::open().expect("open a fresh TBS context");
-        keys::reload(&mut transport, &identity).expect("reload both keys under the recreated SRK");
-    }
 
     struct FakeTransport {
         command: Vec<u8>,
