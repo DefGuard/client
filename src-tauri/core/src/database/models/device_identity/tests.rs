@@ -30,8 +30,7 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
                     public: vec![seed, 1],
                     certificate_chain_der: vec![vec![seed, 2], vec![seed, 3]],
                 }),
-                srk_template: vec![seed, 4],
-                persistent_srk: None,
+                storage_parent: Some(StorageParent::SrkTemplate(vec![seed, 4])),
                 ak: Some(TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
@@ -48,19 +47,18 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
 #[sqlx::test(migrations = "../migrations")]
 async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool) {
     let instance = instance(&pool, "persistent").await;
-    let legacy_instance = self::instance(&pool, "legacy").await;
-    let legacy = DeviceIdentity::new(legacy_instance.id, 43, material(2)).unwrap();
-    legacy.save(&pool).await.unwrap();
+    let transient_instance = self::instance(&pool, "transient").await;
+    let transient = DeviceIdentity::new(transient_instance.id, 43, material(2)).unwrap();
+    transient.save(&pool).await.unwrap();
 
     let mut material = material(1);
     let Some(device_identity_material::Backend::Tpm(tpm)) = &mut material.backend else {
         unreachable!();
     };
-    tpm.srk_template.clear();
-    tpm.persistent_srk = Some(TpmPersistentSrk {
+    tpm.storage_parent = Some(StorageParent::PersistentSrk(TpmPersistentSrk {
         handle: 0x8100_0001,
         name: [vec![0, 0x0b], vec![1; 32]].concat(),
-    });
+    }));
     let identity = DeviceIdentity::new(instance.id, 42, material).unwrap();
     identity.save(&pool).await.unwrap();
     let options = pool.connect_options().as_ref().clone();
@@ -72,11 +70,11 @@ async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool
         .unwrap();
     assert!(stored == identity);
     assert!(stored.identity_id.is_none());
-    let stored_legacy = DeviceIdentity::find_by_instance_id(&reopened, legacy_instance.id)
+    let stored_transient = DeviceIdentity::find_by_instance_id(&reopened, transient_instance.id)
         .await
         .unwrap()
         .unwrap();
-    assert!(stored_legacy == legacy);
+    assert!(stored_transient == transient);
     reopened.close().await;
 }
 

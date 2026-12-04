@@ -12,6 +12,7 @@ use defguard_client_proto::defguard::{
         self as ipc,
         desktop_daemon_service_client::DesktopDaemonServiceClient,
         desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
+        tpm_identity_material::StorageParent,
     },
     client_types::{self as http, AttestationFinishResponse, AttestationStartResponse},
     device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
@@ -49,8 +50,7 @@ pub(super) fn material(seed: u8) -> ipc::DeviceIdentityMaterial {
                     public: vec![seed, 2],
                     certificate_chain_der: vec![vec![seed, 3]],
                 }),
-                srk_template: vec![seed, 4],
-                persistent_srk: None,
+                storage_parent: Some(StorageParent::SrkTemplate(vec![seed, 4])),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
