@@ -43,7 +43,7 @@ workspace = true
 aes = "0.9"
 base64.workspace = true
 cfb-mode = "0.9"
-ciborium = "0.2"
+ciborium.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }
 hmac = "0.13"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pem"] }

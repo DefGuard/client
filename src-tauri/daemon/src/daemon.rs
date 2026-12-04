@@ -254,7 +254,7 @@ impl DaemonService {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 impl DaemonService {
     fn stop_stat_tasks(&self) {
         match self.stat_tasks.lock() {
@@ -267,31 +267,44 @@ impl DaemonService {
         }
     }
 
+    /// Removes every interface, the service locations' included, in parallel: removing one can
+    /// wait seconds for its DNS records to be deleted, and shutdown only allows so much time.
     fn remove_interfaces(&self) {
-        match self.wgapis.write() {
-            Ok(mut wgapis) => {
-                for (ifname, wgapi) in wgapis.drain() {
-                    match wgapi.remove_interface() {
-                        Ok(()) => {
-                            info!("Removed WireGuard interface {ifname} during shutdown");
-                            #[cfg(any(windows, target_os = "linux"))]
-                            match self.ipv6_blocks.lock() {
-                                Ok(mut blocks) => {
-                                    blocks.remove(&ifname);
-                                }
-                                Err(err) => error!(
-                                    "Failed to lock IPv6 blocks for interface {ifname}: {err}"
-                                ),
+        let wgapis = match self.wgapis.write() {
+            Ok(mut wgapis) => wgapis.drain().collect::<Vec<_>>(),
+            Err(err) => {
+                error!("Failed to lock WireGuard interfaces during shutdown: {err}");
+                Vec::new()
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| match self.service_location_manager.write() {
+                Ok(mut manager) => manager.remove_interfaces(),
+                Err(err) => {
+                    error!("Failed to lock service location manager during shutdown: {err}");
+                }
+            });
+            // `WGApi::remove_interface` takes `&mut self` under Windows.
+            #[cfg_attr(not(windows), allow(unused_mut))]
+            for (ifname, mut wgapi) in wgapis {
+                scope.spawn(move || match wgapi.remove_interface() {
+                    Ok(()) => {
+                        info!("Removed WireGuard interface {ifname} during shutdown");
+                        match self.ipv6_blocks.lock() {
+                            Ok(mut blocks) => {
+                                blocks.remove(&ifname);
+                            }
+                            Err(err) => {
+                                error!("Failed to lock IPv6 blocks for interface {ifname}: {err}");
                             }
                         }
-                        Err(err) => error!(
-                            "Failed to remove WireGuard interface {ifname} during shutdown: {err}"
-                        ),
                     }
-                }
+                    Err(err) => error!(
+                        "Failed to remove WireGuard interface {ifname} during shutdown: {err}"
+                    ),
+                });
             }
-            Err(err) => error!("Failed to lock WireGuard interfaces during shutdown: {err}"),
-        }
+        });
 
         #[cfg(target_os = "linux")]
         {
@@ -304,10 +317,6 @@ impl DaemonService {
                 // Skip Drop because a surviving fwmark rule could still select this table.
                 std::mem::forget(block);
             }
-        }
-        match self.service_location_manager.write() {
-            Ok(mut manager) => manager.remove_interfaces(),
-            Err(err) => error!("Failed to lock service location manager during shutdown: {err}"),
         }
     }
 }
@@ -972,25 +981,67 @@ pub async fn run_server(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long a stopping daemon waits for in-flight requests before tearing interfaces down anyway.
+#[cfg(windows)]
+const SERVER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Serves the daemon until `shutdown` resolves, then removes every interface it brought up.
+///
+/// A WireGuard adapter disappears with this process, but its DNS (NRPT) rules don't: left in
+/// place they make the tunnel's domains unresolvable, possibly including the VPN endpoint itself.
 #[cfg(windows)]
 pub(crate) async fn run_server(
     config: Config,
     service_location_manager: Arc<RwLock<ServiceLocationManager>>,
+    shutdown: tokio::sync::oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     debug!("Starting Defguard interface management daemon");
 
     let stream = get_named_pipe_server_stream();
-    let daemon_service = DaemonService::new(&config, service_location_manager);
+    let daemon_service = Arc::new(DaemonService::new(&config, service_location_manager));
 
     info!("Defguard daemon version {VERSION} started, listening on named pipe {PIPE_NAME}");
     debug!("Defguard daemon configuration: {config:?}");
 
-    Server::builder()
+    let (drain_tx, drain_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = Server::builder()
         .trace_fn(|_| tracing::info_span!("defguard_client_service"))
-        .add_service(DesktopDaemonServiceServer::new(daemon_service))
-        .serve_with_incoming(stream)
-        .await?;
+        .add_service(DesktopDaemonServiceServer::from_arc(Arc::clone(
+            &daemon_service,
+        )))
+        .serve_with_incoming_shutdown(stream, async {
+            let _ = drain_rx.await;
+        });
+    tokio::pin!(server);
 
+    let result = tokio::select! {
+        result = &mut server => result,
+        // A dropped sender also stops the server: nothing is left to keep it running.
+        _ = shutdown => {
+            info!("Stopping Defguard daemon");
+            // Statistics streams would otherwise hold up the graceful shutdown.
+            daemon_service.stop_stat_tasks();
+            let _ = drain_tx.send(());
+            match tokio::time::timeout(SERVER_DRAIN_TIMEOUT, &mut server).await {
+                Ok(result) => result,
+                Err(_) => {
+                    error!(
+                        "Requests still running after {SERVER_DRAIN_TIMEOUT:?}, removing \
+                        interfaces anyway"
+                    );
+                    Ok(())
+                }
+            }
+        }
+    };
+
+    // Also after the server failing on its own, as the service restarts right after.
+    let service = Arc::clone(&daemon_service);
+    if let Err(err) = tokio::task::spawn_blocking(move || service.remove_interfaces()).await {
+        error!("Failed to remove interfaces during shutdown: {err}");
+    }
+
+    result?;
     Ok(())
 }
 

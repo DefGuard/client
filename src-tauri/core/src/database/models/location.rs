@@ -762,7 +762,7 @@ impl<I> Location<I> {
             };
         crate::routed_networks(&self.address, &self.allowed_ips, forced)
             .iter()
-            .any(crate::is_default_route)
+            .any(IpAddrMask::is_default_route)
     }
 }
 
