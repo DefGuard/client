@@ -11,7 +11,7 @@ version.workspace = true
 [dependencies]
 base64.workspace = true
 # Encodes the WebAuthn attestation object; the CTAP crate speaks the same CBOR.
-ciborium = "0.2"
+ciborium.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -33,7 +33,7 @@ ctap-hid-fido2.workspace = true
 dispatch2 = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Networking_WindowsWebServices",
     "Win32_System_LibraryLoader",

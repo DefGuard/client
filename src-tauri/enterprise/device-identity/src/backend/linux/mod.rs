@@ -227,8 +227,13 @@ fn create_signing_key(
         )
         .with_ecc_unique_identifier(Default::default())
         .build()?;
+    let key_role = if restricted { "ak" } else { "identity" };
+    tracing::debug!(key_role, "Creating TPM signing key under the transient SRK");
     let created = context
-        .execute_with_nullauth_session(|ctx| ctx.create(parent, public, None, None, None, None))?;
+        .execute_with_nullauth_session(|ctx| ctx.create(parent, public, None, None, None, None))
+        .inspect_err(|error| {
+            tracing::warn!(key_role, %error, "TPM2_Create failed for signing key");
+        })?;
     Ok(TpmKeyBlobs {
         public: created.out_public.marshall()?,
         private: created.out_private.value().to_vec(),

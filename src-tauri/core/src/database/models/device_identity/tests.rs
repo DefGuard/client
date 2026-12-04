@@ -1,5 +1,8 @@
 use defguard_client_proto::defguard::{
-    client::v1::{TpmEndorsementKeyMaterial, TpmIdentityMaterial, TpmKeyBlobs, TpmPersistentSrk},
+    client::v1::{
+        device_identity_material, tpm_identity_material::StorageParent, TpmEndorsementKeyMaterial,
+        TpmIdentityMaterial, TpmKeyBlobs, TpmPersistentSrk,
+    },
     client_types::InstanceInfo,
 };
 use sqlx::SqlitePool;

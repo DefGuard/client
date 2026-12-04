@@ -16,7 +16,7 @@ fn sized(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn public(key: &SigningKey, restricted: bool) -> Vec<u8> {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let attributes = 0x0004_0072u32 | if restricted { 0x0001_0000 } else { 0 };
     [
         0x0023u16.to_be_bytes().as_slice(),
@@ -94,8 +94,8 @@ fn test_independent_apple_assertion_verifier_checks_signature_data_key_and_count
     let data = b"opaque Core data\0\xff";
     let app_id_hash = Sha256::digest(b"TESTTEAM.example.defguard").to_vec();
     let auth_data = [app_id_hash.as_slice(), &[0], &1u32.to_be_bytes()].concat();
-    let message = [auth_data.as_slice(), &Sha256::digest(data)].concat();
-    let signature: EcdsaSignature = key.sign(&message);
+    let nonce = Sha256::digest([auth_data.as_slice(), &Sha256::digest(data)].concat());
+    let signature: EcdsaSignature = key.sign(&nonce);
     let object = Value::Map(vec![
         (
             Value::Text("signature".into()),

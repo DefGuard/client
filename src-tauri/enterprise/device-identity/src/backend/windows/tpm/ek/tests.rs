@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+
 use tpm2_protocol::{
     data::{Tpm2bCreationData, Tpm2bName, Tpm2bPublic, TpmCap, TpmCc, TpmtTkCreation},
     TpmSized,
@@ -364,7 +365,7 @@ fn test_collects_nv_issuers_across_pages_and_index_boundaries() {
     else {
         panic!("expected an EC certificate fixture");
     };
-    let [4, coordinates @ ..] = point.0.as_bytes() else {
+    let [4, coordinates @ ..] = point.0.payload_view() else {
         panic!("expected an uncompressed EC point");
     };
     let (x, y) = coordinates.split_at(32);
