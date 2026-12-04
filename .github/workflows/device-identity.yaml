@@ -4,13 +4,11 @@ on:
     branches:
       - main
       - dev
-      - "release/**"
-      - "stable/**"
-      # Temporary, remove after one run.
-      - macos-enrollment-attestation
+      - 'release/**'
+      - 'stable/**'
     paths-ignore:
-      - "*.md"
-      - "LICENSE"
+      - '*.md'
+      - 'LICENSE'
 permissions:
   contents: read
 env:
