@@ -119,6 +119,9 @@ fn windows_srk(
         other => map_tpm_rc(other),
     })?;
     let public = response.out_public.inner;
+    // Restricted decryption identifies a storage parent. The fixed attributes keep it
+    // in its original hierarchy and under its original parent. This path supports the
+    // conventional Windows RSA SRK and verifies its Name using SHA-256 below.
     let required = TpmaObject::FIXED_TPM
         | TpmaObject::FIXED_PARENT
         | TpmaObject::RESTRICTED

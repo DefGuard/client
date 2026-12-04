@@ -172,7 +172,12 @@ pub enum StorageParent {
     /// Marshalled input TPMT_PUBLIC for CreatePrimary in the Owner hierarchy.
     Transient { template: Vec<u8> },
     /// A provisioned object whose Name must still match before loading keys.
-    Persistent { handle: u32, name: Vec<u8> },
+    Persistent {
+        /// Persistent TPM object handle, independent of the local context.
+        handle: u32,
+        /// Binary TPM Name without the TPM2B length prefix.
+        name: Vec<u8>,
+    },
 }
 
 /// Caller-owned material for reloading keys on the TPM that created them.

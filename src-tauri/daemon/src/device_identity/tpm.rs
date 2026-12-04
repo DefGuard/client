@@ -95,6 +95,7 @@ fn decode_key(key: ipc::TpmKeyBlobs) -> Result<backend::TpmKeyBlobs, Status> {
 
 /// Checks that the caller supplied the fields needed to reload the keys.
 /// The backend interprets the TPM encodings and reloads the objects.
+/// The EK certificate chain can be empty because it is not needed to reload the keys.
 fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Identity, Status> {
     let Some(ipc::device_identity_material::Backend::Tpm(identity)) = identity.backend else {
         return Err(Status::invalid_argument("Missing TPM identity material"));
