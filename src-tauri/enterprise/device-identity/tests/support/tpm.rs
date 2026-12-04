@@ -1,14 +1,17 @@
 use aes::Aes128;
-use cfb_mode::cipher::{AsyncStreamCipher, KeyIvInit};
+use cfb_mode::cipher::KeyIvInit;
 use defguard_client_device_identity::{
     CredentialChallenge, SignatureAlgorithm, TpmAttestationIdentity, TpmEvidence,
 };
-use hmac::{Hmac, Mac};
+use getrandom::SysRng;
+use hmac::{Hmac, KeyInit, Mac};
 use p256::{
-    ecdh::EphemeralSecret, ecdsa::VerifyingKey, elliptic_curve::sec1::ToEncodedPoint, PublicKey,
+    ecdh::EphemeralSecret,
+    ecdsa::VerifyingKey,
+    elliptic_curve::{sec1::ToSec1Point, Generate},
+    PublicKey,
 };
-use rand_core::{OsRng, RngCore};
-use rsa::{BigUint, Oaep, RsaPublicKey};
+use rsa::{BoxedUint, Oaep};
 use sha2::{Digest, Sha256};
 
 use super::{check, verify_signature, TestResult};
@@ -176,14 +179,15 @@ pub fn make_credential(
                 value => value,
             };
             let modulus = reader.sized()?;
-            let public = RsaPublicKey::new(BigUint::from_bytes_be(modulus), exponent.into())
-                .map_err(|error| error.to_string())?;
+            let public =
+                rsa::PublicKey::new(BoxedUint::from_be_slice_vartime(modulus), exponent.into())
+                    .map_err(|error| error.to_string())?;
             let mut seed = vec![0u8; 32];
-            OsRng.fill_bytes(&mut seed);
+            getrandom::fill(&mut seed).map_err(|error| error.to_string())?;
             let encrypted = public
                 .encrypt(
-                    &mut OsRng,
-                    Oaep::new_with_label::<Sha256, _>("IDENTITY\0"),
+                    &mut SysRng,
+                    Oaep::<Sha256>::new_with_label(&b"IDENTITY\0"[..]),
                     &seed,
                 )
                 .map_err(|error| error.to_string())?;
@@ -195,10 +199,11 @@ pub fn make_credential(
             let x = reader.sized()?;
             let y = reader.sized()?;
             let public = public_point(x, y)?;
-            let ephemeral = EphemeralSecret::random(&mut OsRng);
-            let ephemeral_public = PublicKey::from(&ephemeral).to_encoded_point(false);
+            let ephemeral = EphemeralSecret::try_generate_from_rng(&mut SysRng)
+                .map_err(|error| error.to_string())?;
+            let ephemeral_public = PublicKey::from(&ephemeral).to_sec1_point(false);
             let shared = ephemeral.diffie_hellman(&public);
-            let ek_point = public.to_encoded_point(false);
+            let ek_point = public.to_sec1_point(false);
             let seed = Sha256::digest(
                 [
                     1u32.to_be_bytes().as_slice(),
@@ -224,10 +229,11 @@ pub fn make_credential(
     let ak_name = name(&metadata.ak_public);
     let storage_key = kdfa(&seed, b"STORAGE", &ak_name, 128);
     let mut ciphertext = sized(secret);
-    cfb_mode::Encryptor::<Aes128>::new(storage_key.as_slice().into(), &[0; 16].into())
+    cfb_mode::Encryptor::<Aes128>::new_from_slices(&storage_key, &[0; 16])
+        .unwrap()
         .encrypt(&mut ciphertext);
     let integrity_key = kdfa(&seed, b"INTEGRITY", &[], 256);
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&integrity_key).unwrap();
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&integrity_key).unwrap();
     mac.update(&ciphertext);
     mac.update(&ak_name);
     let integrity = mac.finalize().into_bytes();
@@ -242,7 +248,7 @@ fn sized(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn kdfa(seed: &[u8], label: &[u8], context: &[u8], bits: u32) -> Vec<u8> {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(seed).unwrap();
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(seed).unwrap();
     mac.update(&1u32.to_be_bytes());
     mac.update(label);
     mac.update(&[0]);

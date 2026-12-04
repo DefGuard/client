@@ -113,6 +113,7 @@ impl AppState {
         self.session_state = Mutex::new(session_state);
         self
     }
+
     pub(crate) async fn add_connection<S: Into<String>>(
         &self,
         location_id: Id,

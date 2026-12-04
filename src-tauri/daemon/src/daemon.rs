@@ -9,8 +9,6 @@ use std::{
 #[cfg(unix)]
 use std::{fs, path::Path};
 
-#[cfg(target_os = "linux")]
-use crate::ipv6_block::recover_stale_route;
 use defguard_client_common::dns_borrow;
 #[cfg(windows)]
 use defguard_client_posture::inspector::{device_posture_data, DiskEncryptionTarget};
@@ -63,6 +61,8 @@ use tonic::{
 use tracing::warn;
 use tracing::{debug, error, info, info_span, Instrument};
 
+#[cfg(target_os = "linux")]
+use crate::ipv6_block::recover_stale_route;
 #[cfg(any(windows, target_os = "linux"))]
 use crate::ipv6_block::Ipv6Block;
 #[cfg(windows)]

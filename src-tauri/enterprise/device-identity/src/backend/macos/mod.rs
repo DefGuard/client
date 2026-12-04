@@ -74,7 +74,7 @@ fn map_error(error: Option<&NSError>) -> DeviceIdentityError {
     }
     match DCError(error.code()) {
         DCError::FeatureUnsupported => DeviceIdentityError::Unsupported,
-        // New keys also fail on Reduced Security, so callers replace the key only once.
+        // On Reduced Security every new key also fails with invalidKey.
         DCError::InvalidKey => DeviceIdentityError::IdentityLost,
         DCError::ServerUnavailable => DeviceIdentityError::TemporarilyUnavailable,
         _ => DeviceIdentityError::BackendFailure,

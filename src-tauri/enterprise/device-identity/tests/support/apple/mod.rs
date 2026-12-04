@@ -106,7 +106,7 @@ pub fn verify_attestation(key_id: &str, data: &[u8], object: &[u8]) -> TestResul
         "App Attest credential ID mismatch",
     )?;
     check(
-        decoded_key_id == Sha256::digest(key.to_encoded_point(false).as_bytes())[..],
+        decoded_key_id == Sha256::digest(key.to_sec1_point(false).as_bytes())[..],
         "App Attest key ID does not match public key",
     )?;
 
@@ -129,7 +129,7 @@ pub fn verify_attestation(key_id: &str, data: &[u8], object: &[u8]) -> TestResul
         integer_field(&cose, -1)?.as_integer().map(i128::from) == Some(1),
         "expected COSE P-256",
     )?;
-    let point = key.to_encoded_point(false);
+    let point = key.to_sec1_point(false);
     check(
         bytes(integer_field(&cose, -2)?)? == &point.x().unwrap()[..],
         "COSE x coordinate mismatch",
