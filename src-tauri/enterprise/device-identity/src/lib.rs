@@ -166,15 +166,21 @@ pub enum Identity {
     AppleAppAttest { key_id: String },
 }
 
+/// Describes how to recover the original parent of the TPM key blobs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StorageParent {
+    /// Marshalled input TPMT_PUBLIC for CreatePrimary in the Owner hierarchy.
+    Transient { template: Vec<u8> },
+    /// A provisioned object whose Name must still match before loading keys.
+    Persistent { handle: u32, name: Vec<u8> },
+}
+
 /// Caller-owned material for reloading keys on the TPM that created them.
 /// Linux keys have empty authorization, so protect the stored blobs from other local users.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TpmIdentity {
     pub ek: TpmEndorsementKey,
-    /// Marshalled input TPMT_PUBLIC used to recreate the SRK with CreatePrimary.
-    pub srk_template: Vec<u8>,
-    /// TPM Name of the persistent Windows SRK. Empty for transient parents.
-    pub windows_srk_name: Vec<u8>,
+    pub storage_parent: StorageParent,
     /// Restricted signing key used to certify the identity key.
     pub ak: TpmKeyBlobs,
     /// Unrestricted signing key that accepts software-computed challenge digests.

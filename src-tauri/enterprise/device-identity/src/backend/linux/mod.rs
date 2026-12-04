@@ -23,7 +23,7 @@ use crate::{
     AttestationChallenge, AttestationIdentity, AttestationMethod, AttestationRequest,
     AttestationResponse, BackendKind, Capabilities, DeviceIdentityError, Identity,
     PlatformCapabilities, PossessionChallenge, PossessionProof, ProfileId, ProfileSupport,
-    SupportStatus, TpmAttestationIdentity, TpmIdentity, TpmKeyBlobs,
+    StorageParent, SupportStatus, TpmAttestationIdentity, TpmIdentity, TpmKeyBlobs,
 };
 
 mod attestation;
@@ -177,11 +177,22 @@ fn srk_template() -> Result<Public, Error> {
         .build()
 }
 
+fn transient_srk_template(identity: &TpmIdentity) -> Result<&[u8], DeviceIdentityError> {
+    match &identity.storage_parent {
+        StorageParent::Transient { template } => Ok(template),
+        StorageParent::Persistent { .. } => Err(DeviceIdentityError::Unsupported),
+    }
+}
+
 /// Creates a transient SRK in the Owner hierarchy using the supplied template and empty authorization.
 /// The caller must flush the returned key handle after use.
 fn create_srk(context: &mut Context, template: Public) -> Result<CreatePrimaryKeyResult, Error> {
     context.execute_with_nullauth_session(|ctx| {
         ctx.create_primary(Hierarchy::Owner, template, None, None, None, None)
+    }).inspect_err(|err| {
+        if matches!(err, Error::Tss2Error(code) if matches!(code.kind(), Some(Tss2ResponseCodeKind::AuthFail | Tss2ResponseCodeKind::BadAuth))) {
+            tracing::warn!("TPM refused to authorize transient SRK creation in the Owner hierarchy");
+        }
     })
 }
 
@@ -238,8 +249,9 @@ fn create_tpm_identity(context: &mut Context) -> Result<TpmIdentity, DeviceIdent
             let identity_key = create_signing_key(ctx, parent, false)?;
             Ok(TpmIdentity {
                 ek,
-                srk_template,
-                windows_srk_name: Vec::new(),
+                storage_parent: StorageParent::Transient {
+                    template: srk_template,
+                },
                 ak,
                 identity_key,
             })
@@ -327,7 +339,7 @@ pub(super) async fn prove_possession(
     let Identity::Tpm(identity) = identity else {
         return Err(DeviceIdentityError::Unsupported);
     };
-    let template = identity.srk_template.clone();
+    let template = transient_srk_template(identity)?.to_vec();
     let key = identity.identity_key.clone();
     let data = challenge.data.clone();
     tokio::task::spawn_blocking(move || possession::prove(template, key, data))

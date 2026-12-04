@@ -15,7 +15,7 @@ use tss_esapi::{
 use super::{
     create_srk,
     keys::{encode_signature, identity_error, load_key},
-    tcti_configuration, tpm_error,
+    tcti_configuration, tpm_error, transient_srk_template,
 };
 use crate::{
     AttestationResponse, CredentialChallenge, DeviceIdentityError, TpmEvidence, TpmIdentity,
@@ -97,7 +97,7 @@ pub(super) fn attest(
         .map_err(|_| DeviceIdentityError::InvalidChallenge)?;
     let secret = EncryptedSecret::try_from(challenge.encrypted_secret)
         .map_err(|_| DeviceIdentityError::InvalidChallenge)?;
-    let srk_template = Public::unmarshall(&identity.srk_template)
+    let srk_template = Public::unmarshall(transient_srk_template(&identity)?)
         .map_err(|_| DeviceIdentityError::IdentityLost)?;
     let ek_template =
         Public::unmarshall(&identity.ek.template).map_err(|_| DeviceIdentityError::IdentityLost)?;

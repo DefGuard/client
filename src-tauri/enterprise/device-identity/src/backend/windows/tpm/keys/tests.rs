@@ -76,7 +76,15 @@ fn test_persistent_srk_is_checked_before_loading_child_keys() {
     changed_name[2] ^= 1;
     let mut transport = Script([(TpmCc::ReadPublic, read_public.clone())].into());
     assert_eq!(
-        with_key_under_srk(&mut transport, &[], &changed_name, &blobs, |_, _, _| Ok(())),
+        with_key_under_srk(
+            &mut transport,
+            &StorageParent::Persistent {
+                handle: WINDOWS_SRK,
+                name: changed_name
+            },
+            &blobs,
+            |_, _, _| Ok(())
+        ),
         Err(DeviceIdentityError::IdentityLost)
     );
     assert!(transport.0.is_empty());
@@ -104,11 +112,19 @@ fn test_persistent_srk_is_checked_before_loading_child_keys() {
         ]
         .into(),
     );
-    with_key_under_srk(&mut transport, &[], &name, &blobs, |_, parent, key| {
-        assert_eq!(u32::from(parent), WINDOWS_SRK);
-        assert_eq!(u32::from(key), child);
-        Ok(())
-    })
+    with_key_under_srk(
+        &mut transport,
+        &StorageParent::Persistent {
+            handle: WINDOWS_SRK,
+            name,
+        },
+        &blobs,
+        |_, parent, key| {
+            assert_eq!(u32::from(parent), WINDOWS_SRK);
+            assert_eq!(u32::from(key), child);
+            Ok(())
+        },
+    )
     .unwrap();
     assert!(transport.0.is_empty());
 }

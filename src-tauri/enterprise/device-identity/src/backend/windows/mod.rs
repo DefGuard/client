@@ -57,12 +57,11 @@ pub(super) async fn prove_possession(
     let Identity::Tpm(identity) = identity else {
         return Err(DeviceIdentityError::Unsupported);
     };
-    let srk_template = identity.srk_template.clone();
-    let windows_srk_name = identity.windows_srk_name.clone();
+    let storage_parent = identity.storage_parent.clone();
     let identity_key = identity.identity_key.clone();
     let data = challenge.data.clone();
     tokio::task::spawn_blocking(move || {
-        tpm::prove_possession(&srk_template, &windows_srk_name, &identity_key, &data)
+        tpm::prove_possession(&storage_parent, &identity_key, &data)
     })
     .await
     .map_err(|_| DeviceIdentityError::BackendFailure)?

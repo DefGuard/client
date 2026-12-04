@@ -1,5 +1,5 @@
 use defguard_client_proto::defguard::{
-    client::v1::{TpmEndorsementKeyMaterial, TpmIdentityMaterial, TpmKeyBlobs},
+    client::v1::{TpmEndorsementKeyMaterial, TpmIdentityMaterial, TpmKeyBlobs, TpmPersistentSrk},
     client_types::InstanceInfo,
 };
 use sqlx::SqlitePool;
@@ -31,7 +31,7 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
                     certificate_chain_der: vec![vec![seed, 2], vec![seed, 3]],
                 }),
                 srk_template: vec![seed, 4],
-                windows_srk_name: Vec::new(),
+                persistent_srk: None,
                 ak: Some(TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
@@ -48,7 +48,20 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
 #[sqlx::test(migrations = "../migrations")]
 async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool) {
     let instance = instance(&pool, "persistent").await;
-    let identity = DeviceIdentity::new(instance.id, 42, material(1)).unwrap();
+    let legacy_instance = self::instance(&pool, "legacy").await;
+    let legacy = DeviceIdentity::new(legacy_instance.id, 43, material(2)).unwrap();
+    legacy.save(&pool).await.unwrap();
+
+    let mut material = material(1);
+    let Some(device_identity_material::Backend::Tpm(tpm)) = &mut material.backend else {
+        unreachable!();
+    };
+    tpm.srk_template.clear();
+    tpm.persistent_srk = Some(TpmPersistentSrk {
+        handle: 0x8100_0001,
+        name: [vec![0, 0x0b], vec![1; 32]].concat(),
+    });
+    let identity = DeviceIdentity::new(instance.id, 42, material).unwrap();
     identity.save(&pool).await.unwrap();
     let options = pool.connect_options().as_ref().clone();
     pool.close().await;
@@ -59,6 +72,11 @@ async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool
         .unwrap();
     assert!(stored == identity);
     assert!(stored.identity_id.is_none());
+    let stored_legacy = DeviceIdentity::find_by_instance_id(&reopened, legacy_instance.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored_legacy == legacy);
     reopened.close().await;
 }
 

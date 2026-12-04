@@ -3,7 +3,8 @@ mod support;
 use defguard_client_device_identity::{
     attest_identity, attestation_identity, capabilities, create_identity, prove_possession,
     AttestationIdentity, AttestationMethod, AttestationResponse, BackendKind, Identity,
-    PlatformCapabilities, PossessionChallenge, PossessionProof, ProfileId, SupportStatus,
+    PlatformCapabilities, PossessionChallenge, PossessionProof, ProfileId, StorageParent,
+    SupportStatus,
 };
 #[cfg(any(target_os = "linux", windows))]
 use defguard_client_device_identity::{AttestationChallenge, DeviceIdentityError};
@@ -89,10 +90,13 @@ async fn test_created_identity_has_stable_public_enrollment_data() {
                 stored.ek.certificate_chain_der,
                 metadata.ek_certificate_chain_der
             );
-            assert_ne!(
-                stored.srk_template.is_empty(),
-                stored.windows_srk_name.is_empty()
-            );
+            match &stored.storage_parent {
+                StorageParent::Transient { template } => assert!(!template.is_empty()),
+                StorageParent::Persistent { handle, name } => {
+                    assert_eq!(*handle, 0x8100_0001);
+                    assert!(!name.is_empty());
+                }
+            }
             assert!(!stored.ak.private.is_empty());
             assert!(!stored.identity_key.private.is_empty());
             assert_eq!(stored.ak.public, metadata.ak_public);
@@ -284,8 +288,10 @@ async fn test_attestation_rejects_damaged_identity_without_replacing_keys() {
         };
         match damaged {
             0 => stored.ek.public[0] ^= 1,
-            1 if !stored.windows_srk_name.is_empty() => stored.windows_srk_name[2] ^= 1,
-            1 => stored.srk_template = vec![0],
+            1 => match &mut stored.storage_parent {
+                StorageParent::Transient { template } => *template = vec![0],
+                StorageParent::Persistent { name, .. } => name[2] ^= 1,
+            },
             2 => stored.ak.private[0] ^= 1,
             3 => stored.identity_key.private[0] ^= 1,
             _ => unreachable!(),
@@ -331,8 +337,10 @@ async fn test_tpm_possession_needs_no_ek_or_ak_and_rejects_damaged_identity() {
             unreachable!()
         };
         match damaged {
-            0 if !stored.windows_srk_name.is_empty() => stored.windows_srk_name[2] ^= 1,
-            0 => stored.srk_template = vec![0],
+            0 => match &mut stored.storage_parent {
+                StorageParent::Transient { template } => *template = vec![0],
+                StorageParent::Persistent { name, .. } => name[2] ^= 1,
+            },
             1 => stored.identity_key.public = vec![0],
             2 => stored.identity_key.private[0] ^= 1,
             _ => unreachable!(),

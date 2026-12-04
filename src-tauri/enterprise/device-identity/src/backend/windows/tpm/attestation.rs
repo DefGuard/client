@@ -41,8 +41,7 @@ pub(in super::super) fn attest(
 
     let (activation_secret, evidence) = keys::with_key_under_srk(
         &mut transport,
-        &identity.srk_template,
-        &identity.windows_srk_name,
+        &identity.storage_parent,
         &identity.ak,
         |transport, srk, ak| {
             let activation_secret = with_primary(

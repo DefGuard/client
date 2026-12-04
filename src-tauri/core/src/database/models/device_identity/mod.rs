@@ -165,9 +165,18 @@ impl DeviceIdentity {
                 "EK, AK and identity key material are required",
             ));
         };
-        if identity.srk_template.is_empty() == identity.windows_srk_name.is_empty() {
+        if identity.srk_template.is_empty() == identity.persistent_srk.is_none() {
             return Err(DeviceIdentityError::InvalidState(
                 "Expected one TPM storage parent",
+            ));
+        }
+        if identity
+            .persistent_srk
+            .as_ref()
+            .is_some_and(|srk| srk.handle >> 24 != 0x81 || srk.name.is_empty())
+        {
+            return Err(DeviceIdentityError::InvalidState(
+                "Invalid persistent SRK descriptor",
             ));
         }
         if [

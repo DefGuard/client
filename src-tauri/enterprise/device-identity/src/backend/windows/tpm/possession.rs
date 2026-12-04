@@ -5,12 +5,11 @@ use tpm2_protocol::{
 };
 
 use super::{der::encode_signature, keys, send_authenticated, Transport};
-use crate::{DeviceIdentityError, PossessionProof, TpmKeyBlobs};
+use crate::{DeviceIdentityError, PossessionProof, StorageParent, TpmKeyBlobs};
 
 pub(super) fn prove(
     transport: &mut impl Transport,
-    srk_template: &[u8],
-    windows_srk_name: &[u8],
+    storage_parent: &StorageParent,
     identity_key: &TpmKeyBlobs,
     data: &[u8],
 ) -> Result<PossessionProof, DeviceIdentityError> {
@@ -20,8 +19,7 @@ pub(super) fn prove(
 
     keys::with_key_under_srk(
         transport,
-        srk_template,
-        windows_srk_name,
+        storage_parent,
         identity_key,
         |transport, _, key| {
             let command = TpmSignCommand {

@@ -19,7 +19,7 @@ use super::{
     send_authenticated, send_with_sessions_and_tpm_error, with_primary, with_transient_response,
     Transport,
 };
-use crate::{DeviceIdentityError, TpmKeyBlobs};
+use crate::{DeviceIdentityError, StorageParent, TpmKeyBlobs};
 
 pub(super) fn aes_128_cfb() -> TpmtSymDefObject {
     TpmtSymDef {
@@ -98,8 +98,7 @@ pub(super) fn signing_template(key: SigningKey) -> TpmtPublic {
 const WINDOWS_SRK: u32 = 0x8100_0001;
 
 pub(super) struct CreatedKeys {
-    pub(super) srk_template: Vec<u8>,
-    pub(super) windows_srk_name: Vec<u8>,
+    pub(super) storage_parent: StorageParent,
     pub(super) ak: TpmKeyBlobs,
     pub(super) identity_key: TpmKeyBlobs,
 }
@@ -151,19 +150,24 @@ pub(super) fn create(
         let identity_key = create_signing_key(transport, parent, SigningKey::Identity)?;
         Ok((ak, identity_key))
     };
-    let (srk_template, windows_srk_name, (ak, identity_key)) = if use_windows_srk {
+    let (storage_parent, (ak, identity_key)) = if use_windows_srk {
         // Reuse the provisioned parent without creating, evicting or flushing it.
         let (parent, name) = windows_srk(transport).map_err(|error| match error {
             DeviceIdentityError::IdentityLost => DeviceIdentityError::Unsupported,
             other => other,
         })?;
-        (Vec::new(), name, create_children(transport, parent)?)
+        (
+            StorageParent::Persistent {
+                handle: u32::from(parent),
+                name,
+            },
+            create_children(transport, parent)?,
+        )
     } else {
         let template = storage_template();
         let bytes = marshal(&template)?;
         (
-            bytes,
-            Vec::new(),
+            StorageParent::Transient { template: bytes },
             with_primary(
                 transport,
                 TpmRh::Owner,
@@ -174,8 +178,7 @@ pub(super) fn create(
         )
     };
     Ok(CreatedKeys {
-        srk_template,
-        windows_srk_name,
+        storage_parent,
         ak,
         identity_key,
     })
@@ -211,8 +214,7 @@ pub(super) fn reload(
 ) -> Result<(), DeviceIdentityError> {
     with_key_under_srk(
         transport,
-        &identity.srk_template,
-        &identity.windows_srk_name,
+        &identity.storage_parent,
         &identity.ak,
         |transport, srk, _| with_loaded_key(transport, srk, &identity.identity_key, |_, _| Ok(())),
     )
@@ -221,29 +223,35 @@ pub(super) fn reload(
 /// The operation receives the SRK handle, then the loaded key handle.
 pub(super) fn with_key_under_srk<T: Transport, R>(
     transport: &mut T,
-    srk_template: &[u8],
-    windows_srk_name: &[u8],
+    storage_parent: &StorageParent,
     blobs: &TpmKeyBlobs,
     operation: impl FnOnce(&mut T, TpmHandle, TpmHandle) -> Result<R, DeviceIdentityError>,
 ) -> Result<R, DeviceIdentityError> {
-    if !windows_srk_name.is_empty() {
-        if !srk_template.is_empty() {
-            return Err(DeviceIdentityError::IdentityLost);
+    let template = match storage_parent {
+        StorageParent::Transient { template } => template,
+        StorageParent::Persistent {
+            handle,
+            name: expected_name,
+        } => {
+            // Windows only provisions this path against its conventional RSA SRK slot.
+            if *handle != WINDOWS_SRK {
+                return Err(DeviceIdentityError::IdentityLost);
+            }
+            // A persistent handle can be reused after reprovisioning. Check its
+            // Name before submitting the stored child blobs to the TPM.
+            let (parent, name) = windows_srk(transport).map_err(|error| match error {
+                DeviceIdentityError::Unsupported => DeviceIdentityError::IdentityLost,
+                other => other,
+            })?;
+            if &name != expected_name {
+                return Err(DeviceIdentityError::IdentityLost);
+            }
+            return with_loaded_key(transport, parent, blobs, |transport, key| {
+                operation(transport, parent, key)
+            });
         }
-        // A persistent handle can be reused after reprovisioning. Check its
-        // Name before submitting the stored child blobs to the TPM.
-        let (parent, name) = windows_srk(transport).map_err(|error| match error {
-            DeviceIdentityError::Unsupported => DeviceIdentityError::IdentityLost,
-            other => other,
-        })?;
-        if name != windows_srk_name {
-            return Err(DeviceIdentityError::IdentityLost);
-        }
-        return with_loaded_key(transport, parent, blobs, |transport, key| {
-            operation(transport, parent, key)
-        });
-    }
-    let template = decode_public(srk_template)?;
+    };
+    let template = decode_public(template)?;
     if raw_capabilities::read_properties(transport)?.owner_auth_set()? {
         return Err(DeviceIdentityError::Unsupported);
     }

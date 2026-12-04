@@ -46,6 +46,12 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
     let backend::Identity::Tpm(identity) = identity else {
         return Err(Status::unimplemented("Only TPM identities are supported"));
     };
+    let (srk_template, persistent_srk) = match identity.storage_parent {
+        backend::StorageParent::Transient { template } => (template, None),
+        backend::StorageParent::Persistent { handle, name } => {
+            (Vec::new(), Some(ipc::TpmPersistentSrk { handle, name }))
+        }
+    };
     Ok(ipc::DeviceIdentityMaterial {
         backend: Some(ipc::device_identity_material::Backend::Tpm(
             ipc::TpmIdentityMaterial {
@@ -54,8 +60,8 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
                     public: identity.ek.public,
                     certificate_chain_der: identity.ek.certificate_chain_der,
                 }),
-                srk_template: identity.srk_template,
-                windows_srk_name: identity.windows_srk_name,
+                srk_template,
+                persistent_srk,
                 ak: Some(encode_key(identity.ak)),
                 identity_key: Some(encode_key(identity.identity_key)),
             },
@@ -100,24 +106,34 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
     let identity_key = identity
         .identity_key
         .ok_or_else(|| Status::invalid_argument("Missing identity key blobs"))?;
-    // Exactly one parent descriptor is required. Never interpret a missing
-    // Windows SRK Name as permission to recreate a different parent.
-    if identity.srk_template.is_empty() == identity.windows_srk_name.is_empty() {
-        return Err(Status::invalid_argument("Expected one TPM storage parent"));
-    }
-    if !cfg!(windows) && !identity.windows_srk_name.is_empty() {
-        return Err(Status::invalid_argument(
-            "Windows SRK material requires Windows",
-        ));
-    }
+    // A missing or ambiguous descriptor must never select a different parent.
+    let storage_parent = match (identity.srk_template, identity.persistent_srk) {
+        (template, None) if !template.is_empty() => backend::StorageParent::Transient { template },
+        (template, Some(srk)) if template.is_empty() => {
+            if !cfg!(windows) {
+                return Err(Status::invalid_argument(
+                    "Persistent SRK is not supported on this platform",
+                ));
+            }
+            if srk.handle >> 24 != 0x81 || srk.name.is_empty() {
+                return Err(Status::invalid_argument(
+                    "Invalid persistent SRK descriptor",
+                ));
+            }
+            backend::StorageParent::Persistent {
+                handle: srk.handle,
+                name: srk.name,
+            }
+        }
+        _ => return Err(Status::invalid_argument("Expected one TPM storage parent")),
+    };
     Ok(backend::Identity::Tpm(backend::TpmIdentity {
         ek: backend::TpmEndorsementKey {
             template: require_bytes(ek.template, "EK template")?,
             public: require_bytes(ek.public, "EK public area")?,
             certificate_chain_der: ek.certificate_chain_der,
         },
-        srk_template: identity.srk_template,
-        windows_srk_name: identity.windows_srk_name,
+        storage_parent,
         ak: decode_key(ak)?,
         identity_key: decode_key(identity_key)?,
     }))

@@ -50,7 +50,7 @@ pub(super) fn material(seed: u8) -> ipc::DeviceIdentityMaterial {
                     certificate_chain_der: vec![vec![seed, 3]],
                 }),
                 srk_template: vec![seed, 4],
-                windows_srk_name: Vec::new(),
+                persistent_srk: None,
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
