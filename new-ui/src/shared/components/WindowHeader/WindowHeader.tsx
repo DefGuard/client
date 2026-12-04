@@ -1,9 +1,13 @@
 import clsx from 'clsx';
 import './style.scss';
 import { useQuery } from '@tanstack/react-query';
-import { useId } from 'react';
+import { useNavigate } from '@tanstack/react-router';
+import { useCallback, useId } from 'react';
+import { useUpdateAvailable } from '../../hooks/useUpdateAvailable';
+import { useUpdateNotification } from '../../hooks/useUpdateNotification';
 import { api } from '../../rust-api/api';
 import { isPresent } from '../../utils/isPresent';
+import { Button } from '../Button/Button';
 import { ConnectionWatcher } from './components/ConnectionWatcher/ConnectionsWatcher';
 
 interface Props {
@@ -16,24 +20,47 @@ export const WindowHeader = ({ variant }: Props) => {
     queryKey: ['client-build-version'],
   });
 
+  const navigate = useNavigate();
+  const { updateAvailable } = useUpdateAvailable();
+
   const version = () => {
     if (appVersion) {
       return `Version ${appVersion}`;
     }
   };
 
+  const openUpdatePage = useCallback(() => {
+    if (variant === 'desktop') {
+      void navigate({ to: '/full/update' });
+    } else {
+      void api.openUpdatePage();
+    }
+  }, [navigate, variant]);
+
+  useUpdateNotification(openUpdatePage);
+
   return (
     <div id="window-header" className={clsx(`variant-${variant}`)}>
       <LogoIcon size={variant === 'desktop' ? 33 : 48} />
       <div className="info">
         <p className="label">Defguard VPN Client</p>
-        {variant === 'compact' && <ConnectionWatcher placement="bottom-start" />}
+        {variant === 'compact' && (
+          <div className="status">
+            <ConnectionWatcher placement="bottom-start" />
+            {updateAvailable && (
+              <Button text="Update" testId="header-update" onClick={openUpdatePage} />
+            )}
+          </div>
+        )}
         {variant === 'desktop' && isPresent(appVersion) && (
           <p className="version">{version()}</p>
         )}
       </div>
       {variant === 'desktop' && (
         <div className="right">
+          {updateAvailable && (
+            <Button text="Update" testId="header-update" onClick={openUpdatePage} />
+          )}
           <ConnectionWatcher placement={'bottom-end'} />
         </div>
       )}

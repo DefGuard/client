@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { createRootRouteWithContext, Outlet } from '@tanstack/react-router';
+import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router';
 import { ConfirmModal } from '../shared/components/ConfirmModal/ConfirmModal';
 import { AppDataProvider } from '../shared/providers/AppDataContext';
 import { SnackbarManager } from '../shared/providers/snackbar/SnackbarManager';
@@ -16,6 +16,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 });
 
 function RootComponent() {
+  const { pathname } = useLocation();
+  // the update window runs without the client's backend, which these providers need
+  if (pathname.startsWith('/update-progress')) return <Outlet />;
+
   return (
     <AppDataProvider>
       <TauriEventProvider>

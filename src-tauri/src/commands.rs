@@ -2,7 +2,9 @@ use core::fmt;
 use std::{collections::HashMap, env, future::Future, str::FromStr, sync::Arc};
 
 use chrono::{DateTime, Duration, Utc};
-use defguard_client_common::{UPDATE_CHECK_PRODUCT, UPDATE_CHECK_URL};
+use defguard_client_common::{
+    release::is_update_available, UPDATE_CHECK_PRODUCT, UPDATE_CHECK_URL,
+};
 #[cfg(not(target_os = "macos"))]
 use defguard_client_core::connection::daemon_client::DAEMON_CLIENT;
 use defguard_client_core::{
@@ -80,12 +82,13 @@ use crate::{
     proxy::construct_platform_header,
     tauri_err_to_app_err,
     tray::{configure_tray_icon, reload_tray_menu},
+    updater::{UpdateCapability, UpdateResult, UpdateState, Updater},
     utils::{
         get_location_interface_details, get_tunnel_interface_details, get_tunnel_or_location_name,
         handle_connection_for_location, handle_connection_for_tunnel,
     },
     wg_config::parse_wireguard_config,
-    CommonConnection, CommonConnectionInfo, CommonLocationStats, ConnectionType,
+    CommonConnection, CommonConnectionInfo, CommonLocationStats, ConnectionType, PKG_VERSION,
 };
 #[cfg(not(target_os = "macos"))]
 use crate::{periodic::config::sync_service_locations, utils::execute_command};
@@ -1658,6 +1661,9 @@ pub struct AppVersionInfo {
     pub release_notes_url: String,
     pub update_url: String,
     pub summary: Option<String>,
+    /// Computed locally with the service's rules, so both agree on whether to update.
+    #[serde(default)]
+    pub update_available: bool,
 }
 
 fn reported_app_version(package_version: &str) -> String {
@@ -1698,10 +1704,11 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     if let Ok(response) = res {
         let response_json = response.json::<AppVersionInfo>().await;
 
-        let response = response_json.map_err(|err| {
+        let mut response = response_json.map_err(|err| {
             error!("Failed to deserialize latest application version response {err}");
             Error::CommandError(err.to_string())
         })?;
+        response.update_available = is_update_available(&response.version, PKG_VERSION);
 
         info!(
             "The latest release version of the application available for download is {}, it was \
@@ -1716,38 +1723,31 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     }
 }
 
-/// Asks the service to install the latest release, then quits so the installer can replace the app.
-///
-/// The service relaunches the app once the update is done.
+/// Starts installing the latest release, its progress arrives as `update-state-changed` events.
+#[tauri::command]
+pub fn start_update(handle: AppHandle) -> Result<(), Error> {
+    crate::updater::start(&handle)
+}
+
+#[tauri::command]
+pub fn cancel_update(updater: State<'_, Updater>) {
+    updater.cancel();
+}
+
+#[tauri::command]
+pub fn get_update_state(updater: State<'_, Updater>) -> UpdateState {
+    updater.state()
+}
+
 #[tauri::command(async)]
-pub async fn start_update(handle: AppHandle) -> Result<String, Error> {
-    #[cfg(windows)]
-    {
-        let version = DAEMON_CLIENT
-            .clone()
-            .start_update(())
-            .await
-            .map_err(|status| {
-                error!("The service failed to start the update: {status}");
-                Error::CommandError(status.message().to_string())
-            })?
-            .into_inner()
-            .version;
-        info!("The service is installing version {version}, quitting the application.");
-        tauri::async_runtime::spawn(async move {
-            // Give the UI a moment to receive the response.
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            handle.exit(0);
-        });
-        Ok(version)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = handle;
-        Err(Error::CommandError(
-            "Automatic updates are only supported on Windows".into(),
-        ))
-    }
+pub async fn get_update_capability() -> UpdateCapability {
+    crate::updater::capability().await
+}
+
+/// The outcome of the update this client was relaunched after, reported once.
+#[tauri::command(async)]
+pub async fn take_update_result(handle: AppHandle) -> Option<UpdateResult> {
+    crate::updater::take_result(&handle).await
 }
 
 #[tauri::command]

@@ -534,6 +534,19 @@ pub async fn initiate_configure_factor_screen(
     Ok(())
 }
 
+/// Shows the update page in the full view, from either window.
+#[tauri::command]
+pub fn open_update_page(app: AppHandle) -> Result<(), Error> {
+    if let Some(window) = app.get_webview_window(COMPACT_WINDOW_ID) {
+        if let Err(err) = window.hide() {
+            error!("open_update_page: Failed to hide new-ui window: {err:?}");
+        }
+    }
+    WindowManager::open_full_view(&app).map_err(tauri_err_to_app_err)?;
+    app.emit_to(FULL_VIEW_WINDOW_ID, EventKey::OpenUpdatePage.into(), ())
+        .map_err(tauri_err_to_app_err)
+}
+
 #[tauri::command]
 pub fn close_tray_window(app: AppHandle) {
     info!("close_tray_window called");

@@ -18,6 +18,8 @@ pub mod session_state;
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
 pub mod system_extension;
 pub mod tray;
+pub mod update_window;
+pub mod updater;
 pub mod utils;
 pub mod window_manager;
 
@@ -52,7 +54,9 @@ pub use defguard_client_core::{
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("VERGEN_GIT_SHA"));
 pub const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub use defguard_client_common::{check_version_flag, version_string};
+pub use defguard_client_common::{
+    check_version_flag, version_string, UPDATED_ARG, UPDATE_WINDOW_ARG,
+};
 
 #[macro_use]
 extern crate log;

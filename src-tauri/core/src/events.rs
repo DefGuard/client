@@ -34,6 +34,9 @@ pub enum EventKey {
     SystemExtensionRequired,
     DeviceVerificationResolved,
     DeviceVerificationError,
+    UpdateStateChanged,
+    OpenUpdatePage,
+    UpdateFinished,
 }
 
 impl From<EventKey> for &'static str {
@@ -71,6 +74,9 @@ impl From<EventKey> for &'static str {
             EventKey::SystemExtensionRequired => "system-extension-required",
             EventKey::DeviceVerificationResolved => "device-verification-resolved",
             EventKey::DeviceVerificationError => "device-verification-error",
+            EventKey::UpdateStateChanged => "update-state-changed",
+            EventKey::OpenUpdatePage => "open-update-page",
+            EventKey::UpdateFinished => "update-finished",
         }
     }
 }

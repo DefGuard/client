@@ -346,6 +346,7 @@ impl Daemon {
 #[tonic::async_trait]
 impl DesktopDaemonService for MockDaemon {
     type ReadInterfaceDataStream = futures_util::stream::Empty<Result<ipc::InterfaceData, Status>>;
+    type StartUpdateStream = futures_util::stream::Empty<Result<ipc::UpdateProgress, Status>>;
     async fn create_device_identity(
         &self,
         request: Request<()>,
@@ -421,7 +422,13 @@ impl DesktopDaemonService for MockDaemon {
     async fn start_update(
         &self,
         _: Request<()>,
-    ) -> Result<Response<ipc::StartUpdateResponse>, Status> {
+    ) -> Result<Response<Self::StartUpdateStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn get_update_status(
+        &self,
+        _: Request<()>,
+    ) -> Result<Response<ipc::UpdateStatus>, Status> {
         Err(Status::unimplemented("unused"))
     }
 }

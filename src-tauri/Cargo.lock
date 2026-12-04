@@ -1666,6 +1666,7 @@ name = "defguard-client-common"
 version = "2.3.0"
 dependencies = [
  "nix 0.32.0",
+ "semver",
  "vergen-git2",
 ]
 

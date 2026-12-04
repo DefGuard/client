@@ -24,6 +24,11 @@
       background: var(--bg-white-10);
 
       .right {
+        display: flex;
+        flex-flow: row nowrap;
+        align-items: center;
+        justify-content: flex-end;
+        column-gap: var(--spacing-sm);
         margin-left: auto;
       }
     }
@@ -45,6 +50,14 @@
     > .version {
       font: var(--t-body-xxs-400);
       color: var(--fg-white-60);
+    }
+
+    > .status {
+      display: flex;
+      flex-flow: row nowrap;
+      align-items: center;
+      justify-content: flex-start;
+      column-gap: var(--spacing-sm);
     }
   }
 }

@@ -15,7 +15,7 @@ type NavItemDef = LinkProps & {
 
 export const FullViewNavigation = () => {
   const { isEmpty } = useAppData();
-  const updateAvailable = useUpdateAvailable();
+  const { updateAvailable } = useUpdateAvailable();
 
   const bottomLinks: NavItemDef[] = useMemo(
     (): NavItemDef[] => [

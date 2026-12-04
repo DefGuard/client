@@ -36,7 +36,10 @@ import type {
   StatsArgs,
   TunnelInfo,
   TunnelRequest,
+  UpdateCapability,
   UpdateInstanceArgs,
+  UpdateResult,
+  UpdateState,
   UpdateTunnelRequest,
 } from './types';
 import { TauriCommand } from './types';
@@ -137,8 +140,20 @@ const getPlatformHeader = (): Promise<string> => invoke(TauriCommand.GetPlatform
 const getLatestAppVersion = (): Promise<NewAppVersionInfo> =>
   invoke(TauriCommand.GetLatestAppVersion);
 
-// Resolves with the version being installed; the app quits shortly after.
-const startUpdate = (): Promise<string> => invoke(TauriCommand.StartUpdate);
+const startUpdate = (): Promise<void> => invoke(TauriCommand.StartUpdate);
+
+const cancelUpdate = (): Promise<void> => invoke(TauriCommand.CancelUpdate);
+
+const getUpdateState = (): Promise<UpdateState> => invoke(TauriCommand.GetUpdateState);
+
+const getUpdateCapability = (): Promise<UpdateCapability> =>
+  invoke(TauriCommand.GetUpdateCapability);
+
+const takeUpdateResult = (): Promise<UpdateResult | null> =>
+  invoke(TauriCommand.TakeUpdateResult);
+
+/** Surfaces the full view on the update page. Callable from either window. */
+const openUpdatePage = (): Promise<void> => invoke(TauriCommand.OpenUpdatePage);
 
 const getClientBuildVersion = (): Promise<string> =>
   invoke(TauriCommand.GetClientBuildVersion);
@@ -405,6 +420,11 @@ export const api = {
   getPlatformHeader,
   getLatestAppVersion,
   startUpdate,
+  cancelUpdate,
+  getUpdateState,
+  getUpdateCapability,
+  takeUpdateResult,
+  openUpdatePage,
   getClientBuildVersion,
   openLink,
   startGlobalLogWatcher,

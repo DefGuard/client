@@ -1,3 +1,5 @@
+pub mod release;
+
 use std::{
     env,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
@@ -15,6 +17,12 @@ pub const UPDATE_CHECK_PRODUCT: &str = "defguard-client";
 
 /// Folder under ProgramData where the Windows service keeps its data.
 pub const PROGRAM_DATA_DIR: &str = "Defguard";
+
+/// Passed to the client when the service relaunches it after an update.
+pub const UPDATED_ARG: &str = "--updated";
+
+/// Starts the client as the standalone "update in progress" window.
+pub const UPDATE_WINDOW_ARG: &str = "--update-window";
 
 /// Build a `--version` output string for a given binary name.
 ///

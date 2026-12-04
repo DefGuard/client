@@ -22,7 +22,7 @@ use defguard_client_proto::{
             AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, CreateInterfaceRequest,
             DeleteServiceLocationsRequest, InterfaceData, ListInterfacesResponse,
             ManagedInterfaceData, ReadInterfaceDataRequest, RemoveInterfaceRequest,
-            SaveServiceLocationsRequest, StartUpdateResponse,
+            SaveServiceLocationsRequest, UpdateProgress, UpdateStatus,
         },
         device_identity::v2::AttestationChallengeSolution,
         enterprise::posture::v2::DevicePostureData,
@@ -382,6 +382,7 @@ fn configure_new_interface(
 }
 
 type InterfaceDataStream = Pin<Box<dyn Stream<Item = Result<InterfaceData, Status>> + Send>>;
+type UpdateProgressStream = Pin<Box<dyn Stream<Item = Result<UpdateProgress, Status>> + Send>>;
 
 pub(crate) fn setup_wgapi(ifname: &str) -> Result<WG, Status> {
     let wgapi = WG::new(ifname).map_err(|err| {
@@ -396,6 +397,7 @@ pub(crate) fn setup_wgapi(ifname: &str) -> Result<WG, Status> {
 #[tonic::async_trait]
 impl DesktopDaemonService for DaemonService {
     type ReadInterfaceDataStream = InterfaceDataStream;
+    type StartUpdateStream = UpdateProgressStream;
 
     #[tracing::instrument(skip_all)]
     async fn create_device_identity(
@@ -829,18 +831,43 @@ impl DesktopDaemonService for DaemonService {
     #[cfg(windows)]
     async fn start_update(
         &self,
-        _request: tonic::Request<()>,
-    ) -> Result<Response<StartUpdateResponse>, Status> {
-        info!("Start update request received");
-        let version = crate::updater::start_update().await?;
-        Ok(Response::new(StartUpdateResponse { version }))
+        request: tonic::Request<()>,
+    ) -> Result<Response<Self::StartUpdateStream>, Status> {
+        let caller = request
+            .extensions()
+            .get::<Option<crate::named_pipe::PipeClient>>()
+            .copied()
+            .flatten();
+        info!("Start update request received from {caller:?}");
+        let progress = crate::updater::start_update(caller)?;
+        Ok(Response::new(
+            Box::pin(ReceiverStream::new(progress)) as Self::StartUpdateStream
+        ))
     }
 
     #[cfg(not(windows))]
     async fn start_update(
         &self,
         _request: tonic::Request<()>,
-    ) -> Result<Response<StartUpdateResponse>, Status> {
+    ) -> Result<Response<Self::StartUpdateStream>, Status> {
+        Err(Status::unimplemented(
+            "self-update is only supported on Windows",
+        ))
+    }
+
+    #[cfg(windows)]
+    async fn get_update_status(
+        &self,
+        _request: tonic::Request<()>,
+    ) -> Result<Response<UpdateStatus>, Status> {
+        Ok(Response::new(crate::updater::status()))
+    }
+
+    #[cfg(not(windows))]
+    async fn get_update_status(
+        &self,
+        _request: tonic::Request<()>,
+    ) -> Result<Response<UpdateStatus>, Status> {
         Err(Status::unimplemented(
             "self-update is only supported on Windows",
         ))

@@ -17,25 +17,36 @@ use std::{
 use defguard_client::connection::apple::spawn_runloop_and_wait_for;
 #[cfg(target_os = "linux")]
 use defguard_client::utils::set_webkitgtk_variables;
-use defguard_client::{check_version_flag, gui::run_app};
+use defguard_client::{
+    check_version_flag, gui::run_app, update_window, UPDATED_ARG, UPDATE_WINDOW_ARG,
+};
 use tauri::async_runtime::block_on;
 
 fn main() -> ExitCode {
     // Handle --version / -V before starting the client.
     check_version_flag("defguard-client");
 
+    let first_arg = env::args().nth(1);
+    if first_arg.as_deref() == Some(UPDATE_WINDOW_ARG) {
+        let mut args = env::args().skip(2);
+        if let (Some(version), Some(client_exe)) = (args.next(), args.next()) {
+            update_window::run(version, client_exe.into());
+            return ExitCode::SUCCESS;
+        }
+        return ExitCode::FAILURE;
+    }
+
     // On Windows and Linux a deep-link launches a new process with the URL as its only
     // argument. That must start the GUI, not the CLI.
-    let is_deep_link = if let Some(value) = env::args().nth(1) {
-        value.starts_with("defguard://")
-    } else {
-        false
-    };
+    let is_deep_link = first_arg
+        .as_deref()
+        .is_some_and(|value| value.starts_with("defguard://"));
+    let after_update = first_arg.as_deref() == Some(UPDATED_ARG);
 
-    if env::args().count() <= 1 || is_deep_link {
+    if env::args().count() <= 1 || is_deep_link || after_update {
         #[cfg(target_os = "linux")]
         set_webkitgtk_variables();
-        run_app();
+        run_app(after_update);
         ExitCode::SUCCESS
     } else {
         #[cfg(target_os = "macos")]

@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EmptyRouteImport } from './routes/empty'
 import { Route as FullRouteImport } from './routes/full'
+import { Route as UpdateProgressRouteImport } from './routes/update-progress'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as CompactIndexRouteImport } from './routes/compact/index'
 import { Route as FullIndexRouteImport } from './routes/full/index'
@@ -46,6 +47,11 @@ const EmptyRoute = EmptyRouteImport.update({
 const FullRoute = FullRouteImport.update({
   id: '/full',
   path: '/full',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UpdateProgressRoute = UpdateProgressRouteImport.update({
+  id: '/update-progress',
+  path: '/update-progress',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -153,6 +159,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/empty': typeof EmptyRoute
   '/full': typeof FullRouteWithChildren
+  '/update-progress': typeof UpdateProgressRoute
   '/welcome': typeof WelcomeRoute
   '/full/configure-mfa': typeof FullConfigureMfaRoute
   '/full/device-verification': typeof FullDeviceVerificationRoute
@@ -176,6 +183,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/empty': typeof EmptyRoute
+  '/update-progress': typeof UpdateProgressRoute
   '/welcome': typeof WelcomeRoute
   '/full': typeof FullIndexRoute
   '/full/configure-mfa': typeof FullConfigureMfaRoute
@@ -201,6 +209,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/empty': typeof EmptyRoute
   '/full': typeof FullRouteWithChildren
+  '/update-progress': typeof UpdateProgressRoute
   '/welcome': typeof WelcomeRoute
   '/full/_default': typeof FullDefaultRouteWithChildren
   '/full/configure-mfa': typeof FullConfigureMfaRoute
@@ -228,6 +237,7 @@ export interface FileRouteTypes {
     | '/'
     | '/empty'
     | '/full'
+    | '/update-progress'
     | '/welcome'
     | '/full/configure-mfa'
     | '/full/device-verification'
@@ -251,6 +261,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/empty'
+    | '/update-progress'
     | '/welcome'
     | '/full'
     | '/full/configure-mfa'
@@ -275,6 +286,7 @@ export interface FileRouteTypes {
     | '/'
     | '/empty'
     | '/full'
+    | '/update-progress'
     | '/welcome'
     | '/full/_default'
     | '/full/configure-mfa'
@@ -301,6 +313,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EmptyRoute: typeof EmptyRoute
   FullRoute: typeof FullRouteWithChildren
+  UpdateProgressRoute: typeof UpdateProgressRoute
   WelcomeRoute: typeof WelcomeRoute
   CompactIndexRoute: typeof CompactIndexRoute
   PlaygroundIndexRoute: typeof PlaygroundIndexRoute
@@ -327,6 +340,13 @@ declare module '@tanstack/react-router' {
       path: '/full'
       fullPath: '/full'
       preLoaderRoute: typeof FullRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/update-progress': {
+      id: '/update-progress'
+      path: '/update-progress'
+      fullPath: '/update-progress'
+      preLoaderRoute: typeof UpdateProgressRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/welcome': {
@@ -528,6 +548,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EmptyRoute: EmptyRoute,
   FullRoute: FullRouteWithChildren,
+  UpdateProgressRoute: UpdateProgressRoute,
   WelcomeRoute: WelcomeRoute,
   CompactIndexRoute: CompactIndexRoute,
   PlaygroundIndexRoute: PlaygroundIndexRoute,

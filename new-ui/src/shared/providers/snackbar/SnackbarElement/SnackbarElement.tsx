@@ -95,7 +95,7 @@ export const SnackbarElement = ({
             <span>{data.action.text}</span>
           </button>
         )}
-        {isPresent(data.dismissible) && (
+        {data.dismissible && (
           <InteractionBox onClick={onClose} interactionSize={26}>
             <Icon icon="close" size={20} />
           </InteractionBox>

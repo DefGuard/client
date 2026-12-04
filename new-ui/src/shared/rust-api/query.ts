@@ -104,6 +104,16 @@ export const getLatestAppVersionQueryOptions = queryOptions({
   queryFn: () => api.getLatestAppVersion(),
 });
 
+export const getUpdateStateQueryOptions = queryOptions({
+  queryKey: ['update-state'] as const,
+  queryFn: () => api.getUpdateState(),
+});
+
+export const getUpdateCapabilityQueryOptions = queryOptions({
+  queryKey: ['update-capability'] as const,
+  queryFn: () => api.getUpdateCapability(),
+});
+
 export const getProvisioningConfigQueryOptions = queryOptions({
   queryKey: ['provisioning-config'] as const,
   queryFn: () => api.getProvisioningConfig(),
