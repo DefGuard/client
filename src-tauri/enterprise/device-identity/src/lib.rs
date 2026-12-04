@@ -1,6 +1,9 @@
 //! The caller owns and persists identity data.
 //! Backends must run blocking platform calls outside async executor threads.
 
+#[cfg(any(windows, target_os = "linux"))]
+mod ek_chain;
+
 #[cfg(target_os = "linux")]
 #[path = "backend/linux/mod.rs"]
 mod backend;

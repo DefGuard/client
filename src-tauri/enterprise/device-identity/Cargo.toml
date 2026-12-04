@@ -17,6 +17,7 @@ picky-asn1 = "0.10"
 picky-asn1-der = "0.5"
 picky-asn1-x509 = "0.15"
 tracing.workspace = true
+x509-parser = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 tpm2-protocol = "1.2.3"
@@ -27,7 +28,6 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tss-esapi = "7.7"
-x509-parser = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

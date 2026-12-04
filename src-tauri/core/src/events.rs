@@ -31,6 +31,7 @@ pub enum EventKey {
     MfaConfigFido2Touch,
     TunnelsDisabled,
     TunnelsEnabled,
+    SystemExtensionRequired,
     DeviceVerificationResolved,
     DeviceVerificationError,
 }
@@ -67,6 +68,7 @@ impl From<EventKey> for &'static str {
             EventKey::MfaConfigFido2Touch => "mfa-config-fido2-touch",
             EventKey::TunnelsDisabled => "tunnel-disabled-by-policy",
             EventKey::TunnelsEnabled => "tunnel-enabled-by-policy",
+            EventKey::SystemExtensionRequired => "system-extension-required",
             EventKey::DeviceVerificationResolved => "device-verification-resolved",
             EventKey::DeviceVerificationError => "device-verification-error",
         }

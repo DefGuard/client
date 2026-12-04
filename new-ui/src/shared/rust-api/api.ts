@@ -73,8 +73,11 @@ const setLocationAutoConnect = (args: SetLocationAutoConnectArgs): Promise<void>
 const connect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Connect, args);
 
-const checkRouteConflict = (locationId: number): Promise<void> =>
-  invoke(TauriCommand.CheckRouteConflict, { locationId });
+const checkCanConnect = (locationId: number): Promise<void> =>
+  invoke(TauriCommand.CheckCanConnect, { locationId });
+
+const openSystemExtensionSettings = (): Promise<void> =>
+  invoke(TauriCommand.OpenSystemExtensionSettings);
 
 const disconnect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Disconnect, args);
@@ -376,7 +379,8 @@ export const api = {
   setLocationAutoConnect,
   // Connections
   connect,
-  checkRouteConflict,
+  checkCanConnect,
+  openSystemExtensionSettings,
   disconnect,
   getLastConnection,
   getConnectionHistory,
