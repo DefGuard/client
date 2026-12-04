@@ -246,8 +246,9 @@ fn run_service() -> Result<(), DaemonError> {
         ))?;
         reconciler_abort.abort();
         let _ = server_shutdown_tx.send(());
+        // the timeout must be created inside the runtime, its timer panics outside of it
         if runtime
-            .block_on(tokio::time::timeout(TEARDOWN_TIMEOUT, server_handle))
+            .block_on(async { tokio::time::timeout(TEARDOWN_TIMEOUT, server_handle).await })
             .is_err()
         {
             error!(
