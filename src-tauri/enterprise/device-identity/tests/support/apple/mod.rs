@@ -1,5 +1,3 @@
-use std::{fs, io::Cursor, process::Command};
-
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ciborium::Value;
 use p256::{ecdsa::VerifyingKey, pkcs8::DecodePublicKey};
@@ -8,6 +6,10 @@ use x509_parser::parse_x509_certificate;
 
 use super::{check, tpm::Reader, verify_signature, TestResult};
 
+mod certificates;
+
+use certificates::verify_certificate_chain;
+
 #[derive(Clone)]
 pub struct AppleVerifier {
     pub key: VerifyingKey,
@@ -15,13 +17,9 @@ pub struct AppleVerifier {
     pub counter: u32,
 }
 
-pub fn decode(bytes: &[u8]) -> TestResult<Value> {
-    let mut cursor = Cursor::new(bytes);
-    let value = ciborium::from_reader(&mut cursor).map_err(|error| error.to_string())?;
-    check(
-        cursor.position() == bytes.len() as u64,
-        "trailing CBOR data",
-    )?;
+pub fn decode(mut bytes: &[u8]) -> TestResult<Value> {
+    let value = ciborium::from_reader(&mut bytes).map_err(|error| error.to_string())?;
+    check(bytes.is_empty(), "trailing CBOR data")?;
     Ok(value)
 }
 
@@ -88,10 +86,8 @@ pub fn verify_attestation(key_id: &str, data: &[u8], object: &[u8]) -> TestResul
         reader.take(32)? == app_id_hash,
         "App Attest relying party mismatch",
     )?;
-    check(
-        reader.take(1)?[0] & 0x40 != 0,
-        "missing attested credential data",
-    )?;
+    let flags = reader.take(1)?[0];
+    check(flags & 0x40 != 0, "missing attested credential data")?;
     check(
         reader.u32()? == 0,
         "initial App Attest counter must be zero",
@@ -114,9 +110,13 @@ pub fn verify_attestation(key_id: &str, data: &[u8], object: &[u8]) -> TestResul
         "App Attest key ID does not match public key",
     )?;
 
-    let credential_offset = auth_data.len() - (32 + 1 + 4 + 16 + 2 + credential_id.len());
-    let cose = decode(reader.take(credential_offset)?)?;
-    reader.finish()?;
+    let mut rest = reader.take(auth_data.len() - (32 + 1 + 4 + 16 + 2 + credential_id.len()))?;
+    let cose: Value = ciborium::from_reader(&mut rest).map_err(|error| error.to_string())?;
+    if flags & 0x80 != 0 {
+        check(decode(rest)?.is_map(), "expected a CBOR extensions map")?;
+    } else {
+        check(rest.is_empty(), "trailing authenticator data")?;
+    }
     check(
         integer_field(&cose, 1)?.as_integer().map(i128::from) == Some(2),
         "expected COSE EC2 key",
@@ -145,18 +145,11 @@ pub fn verify_attestation(key_id: &str, data: &[u8], object: &[u8]) -> TestResul
         .iter()
         .find(|extension| extension.oid.to_id_string() == "1.2.840.113635.100.8.2")
         .ok_or("missing App Attest nonce extension")?;
-    let mut sequence = DerReader::new(extension.value);
-    let value = sequence.element(0x30)?;
-    sequence.finish()?;
-    let mut explicit = DerReader::new(value);
-    let value = explicit.element(0xa1)?;
-    explicit.finish()?;
-    let mut octets = DerReader::new(value);
+    // SEQUENCE { [1] EXPLICIT OCTET STRING (32 bytes) } has exactly one DER encoding.
     check(
-        octets.element(0x04)? == &nonce[..],
+        extension.value == [&[0x30, 0x24, 0xa1, 0x22, 0x04, 0x20][..], &nonce[..]].concat(),
         "App Attest nonce does not bind the exact Core data",
     )?;
-    octets.finish()?;
     Ok(AppleVerifier {
         key,
         app_id_hash,
@@ -183,80 +176,9 @@ pub fn verify_assertion(
         counter > verifier.counter,
         "assertion counter did not increase",
     )?;
-    let message = [auth_data, &Sha256::digest(data)[..]].concat();
-    verify_signature(&verifier.key, &message, signature)?;
+    // Apple signs SHA-256(nonce), and verify_signature adds that outer hash.
+    let nonce = Sha256::digest([auth_data, &Sha256::digest(data)[..]].concat());
+    verify_signature(&verifier.key, &nonce, signature)?;
     verifier.counter = counter;
     Ok(())
-}
-
-fn verify_certificate_chain(chain: &[&[u8]]) -> TestResult<()> {
-    let root = std::env::var_os("DEFGUARD_APP_ATTEST_ROOT_CA").ok_or(
-        "set DEFGUARD_APP_ATTEST_ROOT_CA to the trusted Apple App Attestation Root CA PEM",
-    )?;
-    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let leaf = directory.path().join("leaf.pem");
-    let intermediates = directory.path().join("intermediates.pem");
-    fs::write(&leaf, pem(chain[0])).map_err(|error| error.to_string())?;
-    fs::write(
-        &intermediates,
-        chain[1..].iter().map(|cert| pem(cert)).collect::<String>(),
-    )
-    .map_err(|error| error.to_string())?;
-    let output = Command::new("openssl")
-        .arg("verify")
-        .arg("-no-CApath")
-        .arg("-no-CAstore")
-        .arg("-CAfile")
-        .arg(root)
-        .arg("-untrusted")
-        .arg(intermediates)
-        .arg(leaf)
-        .output()
-        .map_err(|error| format!("run OpenSSL to validate Apple certificates: {error}"))?;
-    check(
-        output.status.success(),
-        &format!(
-            "Apple certificate validation failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ),
-    )
-}
-
-fn pem(der: &[u8]) -> String {
-    let encoded = STANDARD.encode(der);
-    let body = encoded
-        .as_bytes()
-        .chunks(64)
-        .map(|line| format!("{}\n", std::str::from_utf8(line).unwrap()))
-        .collect::<String>();
-    format!("-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n")
-}
-
-struct DerReader<'a> {
-    bytes: &'a [u8],
-}
-
-impl<'a> DerReader<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
-    }
-
-    fn element(&mut self, tag: u8) -> TestResult<&'a [u8]> {
-        check(
-            self.bytes.len() >= 2 && self.bytes[0] == tag,
-            "unexpected DER tag",
-        )?;
-        let length = self.bytes[1] as usize;
-        check(
-            length < 128 && self.bytes.len() >= 2 + length,
-            "invalid DER extension length",
-        )?;
-        let value = &self.bytes[2..2 + length];
-        self.bytes = &self.bytes[2 + length..];
-        Ok(value)
-    }
-
-    fn finish(self) -> TestResult<()> {
-        check(self.bytes.is_empty(), "trailing DER extension data")
-    }
 }

@@ -8,16 +8,16 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+sha2 = "0.10"
 thiserror.workspace = true
+tokio.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 picky-asn1 = "0.10"
 picky-asn1-der = "0.5"
 picky-asn1-x509 = "0.15"
-sha2 = "0.10"
 tracing.workspace = true
 x509-parser = "0.18"
-tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tpm2-protocol = "1.2.3"
@@ -28,6 +28,13 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tss-esapi = "7.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-device-check = "0.3.2"
+objc2-foundation = "0.3"
+tracing.workspace = true
 
 [lints]
 workspace = true

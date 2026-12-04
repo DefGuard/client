@@ -10,7 +10,7 @@ mod ek_chain;
 #[path = "backend/linux/mod.rs"]
 mod backend;
 #[cfg(target_os = "macos")]
-#[path = "backend/macos.rs"]
+#[path = "backend/macos/mod.rs"]
 mod backend;
 #[cfg(windows)]
 #[path = "backend/windows/mod.rs"]
