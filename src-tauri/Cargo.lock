@@ -1966,6 +1966,8 @@ dependencies = [
 [[package]]
 name = "defguard_wireguard_rs"
 version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01b37638f3b8254b2fee82da090a02817d3151384b24d7a5e837928b3f1fd8a9"
 dependencies = [
  "base64 0.23.1",
  "defguard_boringtun",

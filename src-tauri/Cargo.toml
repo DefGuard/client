@@ -10,8 +10,7 @@ chrono = { version = "0.4", features = ["serde"] }
 ciborium = "0.2"
 clap = { version = "4.6", features = ["cargo", "derive", "env"] }
 ctap-hid-fido2 = "3.6"
-# defguard_wireguard_rs = "0.12"
-defguard_wireguard_rs = { path = "../../wireguard-rs" }
+defguard_wireguard_rs = "0.12"
 dirs-next = "2.0"
 futures-core = "0.3"
 futures-util = "0.3"
