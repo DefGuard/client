@@ -1,4 +1,5 @@
 use std::{
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -16,19 +17,13 @@ use defguard_client_proto::defguard::{
     device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
     enterprise::posture::v2::DevicePostureData,
 };
-use hyper_util::rt::TokioIo;
 use sqlx::SqlitePool;
-use tempfile::TempDir;
-use tokio::{
-    net::{UnixListener, UnixStream},
-    task::JoinHandle,
-};
-use tokio_stream::wrappers::UnixListenerStream;
+use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{
     transport::{Channel, Endpoint, Server},
     Request, Response, Status,
 };
-use tower::service_fn;
 use wiremock::{
     matchers::{body_json, header, method, path},
     Mock, MockServer, ResponseTemplate,
@@ -289,7 +284,6 @@ pub(super) struct Daemon {
     pub creates: Arc<AtomicUsize>,
     pub solves: Arc<AtomicUsize>,
     task: JoinHandle<()>,
-    _directory: TempDir,
 }
 
 impl Drop for Daemon {
@@ -306,9 +300,10 @@ impl Daemon {
         creation: Result<(), Status>,
         proof: Result<identity::AttestationChallengeSolution, Status>,
     ) -> Self {
-        let directory = tempfile::tempdir_in("/tmp").unwrap();
-        let socket = directory.path().join("daemon.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        // A loopback transport exercises the same gRPC contract on both platforms.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let endpoint =
+            Endpoint::from_shared(format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let creates = Arc::new(AtomicUsize::new(0));
         let solves = Arc::new(AtomicUsize::new(0));
         let daemon = MockDaemon {
@@ -323,17 +318,14 @@ impl Daemon {
         let task = tokio::spawn(async move {
             Server::builder()
                 .add_service(DesktopDaemonServiceServer::new(daemon))
-                .serve_with_incoming(UnixListenerStream::new(listener))
+                .serve_with_incoming(TcpListenerStream::new(listener))
                 .await
                 .unwrap();
         });
-        let channel = Endpoint::from_static("http://localhost")
+        let channel = endpoint
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(5))
-            .connect_with_connector(service_fn(move |_: tonic::transport::Uri| {
-                let socket = socket.clone();
-                async move { UnixStream::connect(socket).await.map(TokioIo::new) }
-            }))
+            .connect()
             .await
             .unwrap();
         Self {
@@ -341,7 +333,6 @@ impl Daemon {
             creates,
             solves,
             task,
-            _directory: directory,
         }
     }
     pub fn counts(&self) -> (usize, usize) {

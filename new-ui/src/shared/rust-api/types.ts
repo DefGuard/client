@@ -123,7 +123,8 @@ export const TauriCommand = {
   SetLocationAutoConnect: 'set_location_auto_connect',
   // Connections
   Connect: 'connect',
-  CheckRouteConflict: 'check_route_conflict',
+  CheckCanConnect: 'check_can_connect',
+  OpenSystemExtensionSettings: 'open_system_extension_settings',
   Disconnect: 'disconnect',
   LastConnection: 'last_connection',
   AllConnections: 'all_connections',
@@ -206,6 +207,7 @@ export const TauriEvent = {
   DeviceVerificationError: 'device-verification-error',
   // The compact view emits this event to the full view.
   RouteConflict: 'route-conflict',
+  SystemExtensionRequired: 'system-extension-required',
 } as const;
 
 export type TauriEventValue = (typeof TauriEvent)[keyof typeof TauriEvent];

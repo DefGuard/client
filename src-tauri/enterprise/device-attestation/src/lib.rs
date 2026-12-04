@@ -1,8 +1,8 @@
 //! Best-effort device attestation after the client saves the enrollment configuration.
 //!
-//! The daemon performs TPM operations on Linux, and the app runs App Attest on macOS. This
-//! module owns local identity persistence and sends public metadata and attestation evidence
-//! to Core through the enrollment session.
+//! The daemon performs TPM operations on Linux and Windows, and the app runs App Attest on
+//! macOS. This module owns local identity persistence and sends public metadata and
+//! attestation evidence to Core through the enrollment session.
 
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ mod backend;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod integration_tests;
 
 const IDENTITY_OPERATION_TIMEOUT: Duration = Duration::from_secs(60);

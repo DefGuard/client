@@ -171,7 +171,8 @@ pub fn run_app() {
             save_device_config,
             all_instances,
             connect,
-            check_route_conflict,
+            check_can_connect,
+            open_system_extension_settings,
             disconnect,
             update_instance,
             location_stats,
@@ -250,6 +251,26 @@ pub fn run_app() {
                         error!("Failed to reconfigure tray icon on theme change: {err}");
                     }
                 });
+            }
+            #[cfg(windows)]
+            if window.label() == COMPACT_WINDOW_ID && window.is_visible().unwrap_or(false) {
+                let display_changed = match event {
+                    // not draggable, so a move we did not make comes from a display change
+                    WindowEvent::Moved(position) => {
+                        *window
+                            .state::<AppState>()
+                            .tray_window_position
+                            .lock()
+                            .unwrap()
+                            != Some(*position)
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => true,
+                    _ => false,
+                };
+                if display_changed {
+                    debug!("Display configuration changed, hiding tray window");
+                    let _ = window.hide();
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();

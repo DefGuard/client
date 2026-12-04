@@ -1,4 +1,4 @@
-//! Converts daemon IPC messages to and from the Linux TPM backend.
+//! Converts daemon IPC messages to and from the TPM backend.
 //!
 //! The caller persists the reloadable identity material and sends it back for each
 //! attestation. The daemon keeps no identity store.

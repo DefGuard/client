@@ -1,13 +1,13 @@
-import { emitTo } from '@tauri-apps/api/event';
 import z from 'zod';
 import { openDeviceBlockedModal } from '../../../../pages/full/DeviceVerificationPage/utils/openDeviceBlockedModal';
 import { ConnectModalView } from '../../../../pages/full/OverviewPage/components/ConnectModal/hooks/types';
 import { useConnectModal } from '../../../../pages/full/OverviewPage/components/ConnectModal/hooks/useConnectModal';
-import { WindowId } from '../../../consts';
 import { useConfirmModal } from '../../../hooks/confirmModal/useConfirmModal';
 import { api } from '../../../rust-api/api';
 import { ConnectionType, type LocationInfo, TauriEvent } from '../../../rust-api/types';
+import { emitInFullView } from '../../../utils/emitInFullView';
 import { ButtonVariant } from '../../Button/types';
+import { openSystemExtensionModal, showSystemExtensionModal } from './systemExtension';
 
 export const DEFAULT_CONNECTION_ERROR =
   'One or more external services are unavailable or unreachable. This may be caused by a network issue or a temporary service outage. Please try again later.';
@@ -23,6 +23,7 @@ const connectErrorSchema = z.object({
     'postureCheckFailed',
     'serviceUnavailable',
     'routeConflict',
+    'systemExtensionDisabled',
     'deviceBlocked',
     'other',
   ]),
@@ -39,16 +40,23 @@ export const parseConnectError = (err: unknown): ConnectError | null => {
   return result.success ? result.data : null;
 };
 
-export const findRouteConflicts = (
+/** Runs the pre-MFA checks. Resolves to the conflicting connections, or to `null` when
+ *  connecting is blocked and the system extension modal has been shown. */
+export const preflightConnect = async (
   location: LocationInfo,
-): Promise<ConflictingConnection[]> =>
-  api.checkRouteConflict(location.id).then(
-    () => [],
-    (err: unknown) => {
-      const connectError = parseConnectError(err);
-      return connectError?.kind === 'routeConflict' ? connectError.conflicts : [];
-    },
-  );
+): Promise<ConflictingConnection[] | null> => {
+  try {
+    await api.checkCanConnect(location.id);
+    return [];
+  } catch (err) {
+    const connectError = parseConnectError(err);
+    if (connectError?.kind === 'systemExtensionDisabled') {
+      await showSystemExtensionModal();
+      return null;
+    }
+    return connectError?.kind === 'routeConflict' ? connectError.conflicts : [];
+  }
+};
 
 export const handleFullViewConnectError = (
   location: LocationInfo,
@@ -64,6 +72,8 @@ export const handleFullViewConnectError = (
     });
   } else if (connectError?.kind === 'routeConflict') {
     openRouteConflictModal(location, connectError.conflicts, connect);
+  } else if (connectError?.kind === 'systemExtensionDisabled') {
+    openSystemExtensionModal();
   } else if (connectError?.kind === 'serviceUnavailable') {
     useConnectModal.getState().open({
       location,
@@ -79,11 +89,8 @@ export type RouteConflictPayload = {
   conflicts: ConflictingConnection[];
 };
 
-// The compact window is too small for the modal, so the full view is brought forward to show it.
-export const openRouteConflictInFullView = async (payload: RouteConflictPayload) => {
-  await api.swapToFullView();
-  await emitTo(WindowId.FullView, TauriEvent.RouteConflict, payload);
-};
+export const openRouteConflictInFullView = (payload: RouteConflictPayload) =>
+  emitInFullView(TauriEvent.RouteConflict, payload);
 
 export const openRouteConflictModal = (
   location: LocationInfo,
