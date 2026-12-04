@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CredentialChallenge, TpmEndorsementKey, TpmIdentity, TpmKeyBlobs};
+use crate::{CredentialChallenge, StorageParent, TpmEndorsementKey, TpmIdentity, TpmKeyBlobs};
 
 #[tokio::test]
 async fn test_capabilities_offer_app_attest_only_when_supported() {
@@ -61,7 +61,9 @@ fn tpm_identity() -> Identity {
             public: Vec::new(),
             certificate_chain_der: Vec::new(),
         },
-        srk_template: Vec::new(),
+        storage_parent: StorageParent::Transient {
+            template: Vec::new(),
+        },
         ak: blobs.clone(),
         identity_key: blobs,
     })

@@ -15,7 +15,9 @@ use tpm2_protocol::{
 };
 use tracing::warn;
 
-use crate::{Capabilities, DeviceIdentityError, PossessionProof, TpmIdentity, TpmKeyBlobs};
+use crate::{
+    Capabilities, DeviceIdentityError, PossessionProof, StorageParent, TpmIdentity, TpmKeyBlobs,
+};
 
 mod attestation;
 mod certify;
@@ -50,28 +52,28 @@ pub(super) fn read_capabilities() -> Result<Capabilities, DeviceIdentityError> {
 pub(super) fn create_identity() -> Result<TpmIdentity, DeviceIdentityError> {
     let mut transport = tbs::TbsTransport::open()?;
     let properties = raw_capabilities::read_properties(&mut transport)?;
-    properties.check_hierarchy_auth()?;
+    properties.check_hierarchy_auth(false)?;
     let ek = ek::read(&mut transport, properties.nv_buffer_max())?;
     let keys::CreatedKeys {
-        srk_template,
+        storage_parent,
         ak,
         identity_key,
-    } = keys::create(&mut transport)?;
+    } = keys::create(&mut transport, properties.owner_auth_set()?)?;
     Ok(TpmIdentity {
         ek,
-        srk_template,
+        storage_parent,
         ak,
         identity_key,
     })
 }
 
 pub(super) fn prove_possession(
-    srk_template: &[u8],
+    storage_parent: &StorageParent,
     identity_key: &TpmKeyBlobs,
     data: &[u8],
 ) -> Result<PossessionProof, DeviceIdentityError> {
     let mut transport = tbs::TbsTransport::open()?;
-    possession::prove(&mut transport, srk_template, identity_key, data)
+    possession::prove(&mut transport, storage_parent, identity_key, data)
 }
 
 pub(super) trait Transport {

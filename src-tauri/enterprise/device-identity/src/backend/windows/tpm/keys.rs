@@ -1,20 +1,25 @@
+use sha2::{Digest, Sha256};
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint16},
     data::{
         Tpm2bData, Tpm2bDigest, Tpm2bPrivate, Tpm2bPublic, Tpm2bSensitiveCreate, TpmAlgId,
-        TpmEccCurve, TpmRh, TpmaObject, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint,
-        TpmsSchemeHash, TpmsSensitiveCreate, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDef,
-        TpmtSymDefObject, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits,
-        TpmuSymMode,
+        TpmEccCurve, TpmRc, TpmRcBase, TpmRh, TpmaObject, TpmlPcrSelection, TpmsEccParms,
+        TpmsEccPoint, TpmsSchemeHash, TpmsSensitiveCreate, TpmtEccScheme, TpmtKdfScheme,
+        TpmtPublic, TpmtSymDef, TpmtSymDefObject, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms,
+        TpmuSymKeyBits, TpmuSymMode,
     },
-    frame::{TpmCreateCommand, TpmCreateResponse, TpmLoadCommand, TpmLoadResponse},
+    frame::{
+        TpmCreateCommand, TpmCreateResponse, TpmLoadCommand, TpmLoadResponse, TpmReadPublicCommand,
+        TpmReadPublicResponse,
+    },
 };
 
 use super::{
-    map_identity_rc, map_tpm_rc, marshal, password_auth, receive, send_authenticated, with_primary,
-    with_transient_response, Transport,
+    map_identity_rc, map_tpm_rc, marshal, password_auth, raw_capabilities, receive,
+    send_authenticated, send_with_sessions_and_tpm_error, with_primary, with_transient_response,
+    Transport,
 };
-use crate::{DeviceIdentityError, TpmKeyBlobs};
+use crate::{DeviceIdentityError, StorageParent, TpmKeyBlobs};
 
 pub(super) fn aes_128_cfb() -> TpmtSymDefObject {
     TpmtSymDef {
@@ -89,28 +94,91 @@ pub(super) fn signing_template(key: SigningKey) -> TpmtPublic {
     }
 }
 
+// The TPM persistent slot reserved for the RSA storage root key.
+const WINDOWS_SRK: u32 = 0x8100_0001;
+
 pub(super) struct CreatedKeys {
-    pub(super) srk_template: Vec<u8>,
+    pub(super) storage_parent: StorageParent,
     pub(super) ak: TpmKeyBlobs,
     pub(super) identity_key: TpmKeyBlobs,
 }
 
-pub(super) fn create(transport: &mut impl Transport) -> Result<CreatedKeys, DeviceIdentityError> {
-    let template = storage_template();
-    let srk_template = marshal(&template)?;
-    let (ak, identity_key) = with_primary(
+fn windows_srk(
+    transport: &mut impl Transport,
+) -> Result<(TpmHandle, Vec<u8>), DeviceIdentityError> {
+    let handle = TpmHandle::from(WINDOWS_SRK);
+    let response: TpmReadPublicResponse = send_with_sessions_and_tpm_error(
         transport,
-        TpmRh::Owner,
-        template,
-        map_tpm_rc,
-        |transport, parent| {
-            let ak = create_signing_key(transport, parent, SigningKey::Attestation)?;
-            let identity_key = create_signing_key(transport, parent, SigningKey::Identity)?;
-            Ok((ak, identity_key))
-        },
-    )?;
+        &TpmReadPublicCommand { handles: [handle] },
+        &[],
+    )?
+    .map_err(|code| match code {
+        TpmRc::Fmt1(code) if code.base == TpmRcBase::Handle => DeviceIdentityError::IdentityLost,
+        other => map_tpm_rc(other),
+    })?;
+    let public = response.out_public.inner;
+    let required = TpmaObject::FIXED_TPM
+        | TpmaObject::FIXED_PARENT
+        | TpmaObject::RESTRICTED
+        | TpmaObject::DECRYPT;
+    if !public.object_attributes.contains(required)
+        || public.object_type != TpmAlgId::Rsa
+        || public.name_alg != TpmAlgId::Sha256
+    {
+        return Err(DeviceIdentityError::Unsupported);
+    }
+    // The Name binds the saved parent to its public area, not just its slot.
+    let name = sha256_name(&public)?;
+    if response.name.as_ref() != name {
+        return Err(DeviceIdentityError::BackendFailure);
+    }
+    Ok((handle, name))
+}
+
+fn sha256_name(public: &TpmtPublic) -> Result<Vec<u8>, DeviceIdentityError> {
+    let mut name = marshal(&TpmAlgId::Sha256)?;
+    name.extend(Sha256::digest(marshal(public)?));
+    Ok(name)
+}
+
+pub(super) fn create(
+    transport: &mut impl Transport,
+    use_windows_srk: bool,
+) -> Result<CreatedKeys, DeviceIdentityError> {
+    let create_children = |transport: &mut _, parent| {
+        let ak = create_signing_key(transport, parent, SigningKey::Attestation)?;
+        let identity_key = create_signing_key(transport, parent, SigningKey::Identity)?;
+        Ok((ak, identity_key))
+    };
+    let (storage_parent, (ak, identity_key)) = if use_windows_srk {
+        // Reuse the provisioned parent without creating, evicting or flushing it.
+        let (parent, name) = windows_srk(transport).map_err(|error| match error {
+            DeviceIdentityError::IdentityLost => DeviceIdentityError::Unsupported,
+            other => other,
+        })?;
+        (
+            StorageParent::Persistent {
+                handle: u32::from(parent),
+                name,
+            },
+            create_children(transport, parent)?,
+        )
+    } else {
+        let template = storage_template();
+        let bytes = marshal(&template)?;
+        (
+            StorageParent::Transient { template: bytes },
+            with_primary(
+                transport,
+                TpmRh::Owner,
+                template,
+                map_tpm_rc,
+                create_children,
+            )?,
+        )
+    };
     Ok(CreatedKeys {
-        srk_template,
+        storage_parent,
         ak,
         identity_key,
     })
@@ -144,27 +212,57 @@ pub(super) fn reload(
     transport: &mut impl Transport,
     identity: &crate::TpmIdentity,
 ) -> Result<(), DeviceIdentityError> {
-    let template = decode_public(&identity.srk_template)?;
-    with_key_under_srk(transport, template, &identity.ak, |transport, srk, _| {
-        with_loaded_key(transport, srk, &identity.identity_key, |_, _| Ok(()))
-    })
+    with_key_under_srk(
+        transport,
+        &identity.storage_parent,
+        &identity.ak,
+        |transport, srk, _| with_loaded_key(transport, srk, &identity.identity_key, |_, _| Ok(())),
+    )
 }
 
 /// The operation receives the SRK handle, then the loaded key handle.
 pub(super) fn with_key_under_srk<T: Transport, R>(
     transport: &mut T,
-    srk_template: TpmtPublic,
+    storage_parent: &StorageParent,
     blobs: &TpmKeyBlobs,
     operation: impl FnOnce(&mut T, TpmHandle, TpmHandle) -> Result<R, DeviceIdentityError>,
 ) -> Result<R, DeviceIdentityError> {
+    let template = match storage_parent {
+        StorageParent::Transient { template } => template,
+        StorageParent::Persistent {
+            handle,
+            name: expected_name,
+        } => {
+            // Windows only provisions this path against its conventional RSA SRK slot.
+            if *handle != WINDOWS_SRK {
+                return Err(DeviceIdentityError::IdentityLost);
+            }
+            // A persistent handle can be reused after reprovisioning. Check its
+            // Name before submitting the stored child blobs to the TPM.
+            let (parent, name) = windows_srk(transport).map_err(|error| match error {
+                DeviceIdentityError::Unsupported => DeviceIdentityError::IdentityLost,
+                other => other,
+            })?;
+            if &name != expected_name {
+                return Err(DeviceIdentityError::IdentityLost);
+            }
+            return with_loaded_key(transport, parent, blobs, |transport, key| {
+                operation(transport, parent, key)
+            });
+        }
+    };
+    let template = decode_public(template)?;
+    if raw_capabilities::read_properties(transport)?.owner_auth_set()? {
+        return Err(DeviceIdentityError::Unsupported);
+    }
     with_primary(
         transport,
         TpmRh::Owner,
-        srk_template,
+        template,
         map_identity_rc,
-        |transport, srk| {
-            with_loaded_key(transport, srk, blobs, |transport, key| {
-                operation(transport, srk, key)
+        |transport, parent| {
+            with_loaded_key(transport, parent, blobs, |transport, key| {
+                operation(transport, parent, key)
             })
         },
     )
@@ -198,28 +296,4 @@ pub(super) fn decode_public(bytes: &[u8]) -> Result<TpmtPublic, DeviceIdentityEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn encoded_attributes(template: &TpmtPublic) -> u32 {
-        let bytes = marshal(template).expect("marshal public template");
-        u32::from_be_bytes(bytes[4..8].try_into().expect("four attribute bytes"))
-    }
-
-    #[test]
-    fn test_storage_template_has_expected_attributes() {
-        assert_eq!(encoded_attributes(&storage_template()), 0x0003_0472);
-    }
-
-    #[test]
-    fn test_signing_templates_have_expected_attributes() {
-        assert_eq!(
-            encoded_attributes(&signing_template(SigningKey::Attestation)),
-            0x0005_0472
-        );
-        assert_eq!(
-            encoded_attributes(&signing_template(SigningKey::Identity)),
-            0x0004_0472
-        );
-    }
-}
+mod tests;

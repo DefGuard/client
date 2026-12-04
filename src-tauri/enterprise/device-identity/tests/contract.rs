@@ -8,7 +8,7 @@ mod tpm;
 use defguard_client_device_identity::{
     attest_identity, attestation_identity, capabilities, create_identity, AttestationIdentity,
     AttestationMethod, AttestationResponse, BackendKind, Identity, PlatformCapabilities, ProfileId,
-    SupportStatus,
+    StorageParent, SupportStatus,
 };
 use support::{prepare_attestation, verify_attestation};
 
@@ -92,7 +92,13 @@ async fn test_created_identity_has_stable_public_enrollment_data() {
                 stored.ek.certificate_chain_der,
                 metadata.ek_certificate_chain_der
             );
-            assert!(!stored.srk_template.is_empty());
+            match &stored.storage_parent {
+                StorageParent::Transient { template } => assert!(!template.is_empty()),
+                StorageParent::Persistent { handle, name } => {
+                    assert_eq!(*handle, 0x8100_0001);
+                    assert!(!name.is_empty());
+                }
+            }
             assert!(!stored.ak.private.is_empty());
             assert!(!stored.identity_key.private.is_empty());
             assert_eq!(stored.ak.public, metadata.ak_public);

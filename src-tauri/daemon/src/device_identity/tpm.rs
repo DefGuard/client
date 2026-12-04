@@ -4,7 +4,10 @@
 //! attestation. The daemon keeps no identity store.
 
 use defguard_client_device_identity as backend;
-use defguard_client_proto::defguard::{client::v1 as ipc, device_identity::v2 as proto};
+use defguard_client_proto::defguard::{
+    client::v1::{self as ipc, tpm_identity_material::StorageParent},
+    device_identity::v2 as proto,
+};
 use tonic::Status;
 
 #[cfg(test)]
@@ -46,6 +49,12 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
     let backend::Identity::Tpm(identity) = identity else {
         return Err(Status::unimplemented("Only TPM identities are supported"));
     };
+    let storage_parent = match identity.storage_parent {
+        backend::StorageParent::Transient { template } => StorageParent::SrkTemplate(template),
+        backend::StorageParent::Persistent { handle, name } => {
+            StorageParent::PersistentSrk(ipc::TpmPersistentSrk { handle, name })
+        }
+    };
     Ok(ipc::DeviceIdentityMaterial {
         backend: Some(ipc::device_identity_material::Backend::Tpm(
             ipc::TpmIdentityMaterial {
@@ -54,7 +63,7 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
                     public: identity.ek.public,
                     certificate_chain_der: identity.ek.certificate_chain_der,
                 }),
-                srk_template: identity.srk_template,
+                storage_parent: Some(storage_parent),
                 ak: Some(encode_key(identity.ak)),
                 identity_key: Some(encode_key(identity.identity_key)),
             },
@@ -99,15 +108,36 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
     let identity_key = identity
         .identity_key
         .ok_or_else(|| Status::invalid_argument("Missing identity key blobs"))?;
-    // Templates recreate the EK and the parent of the wrapped key blobs. The EK
-    // certificate chain can be empty because it is not needed to reload the keys.
+    // Reject a missing parent before the daemon attempts to load any keys.
+    let storage_parent = match identity.storage_parent {
+        Some(StorageParent::SrkTemplate(template)) => backend::StorageParent::Transient {
+            template: require_bytes(template, "SRK template")?,
+        },
+        Some(StorageParent::PersistentSrk(srk)) => {
+            if !cfg!(windows) {
+                return Err(Status::invalid_argument(
+                    "Persistent SRK is not supported on this platform",
+                ));
+            }
+            if srk.handle >> 24 != 0x81 || srk.name.is_empty() {
+                return Err(Status::invalid_argument(
+                    "Invalid persistent SRK descriptor",
+                ));
+            }
+            backend::StorageParent::Persistent {
+                handle: srk.handle,
+                name: srk.name,
+            }
+        }
+        None => return Err(Status::invalid_argument("Missing TPM storage parent")),
+    };
     Ok(backend::Identity::Tpm(backend::TpmIdentity {
         ek: backend::TpmEndorsementKey {
             template: require_bytes(ek.template, "EK template")?,
             public: require_bytes(ek.public, "EK public area")?,
             certificate_chain_der: ek.certificate_chain_der,
         },
-        srk_template: require_bytes(identity.srk_template, "SRK template")?,
+        storage_parent,
         ak: decode_key(ak)?,
         identity_key: decode_key(identity_key)?,
     }))

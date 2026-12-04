@@ -1,5 +1,6 @@
 use defguard_client_proto::defguard::client::v1::{
-    device_identity_material::Backend, DeviceIdentityMaterial, TpmIdentityMaterial,
+    device_identity_material::Backend, tpm_identity_material::StorageParent,
+    DeviceIdentityMaterial, TpmIdentityMaterial,
 };
 
 use super::DeviceIdentityError;
@@ -27,10 +28,19 @@ fn validate_tpm(identity: &TpmIdentityMaterial) -> Result<(), DeviceIdentityErro
             "EK, AK and identity key material are required",
         ));
     };
+    match &identity.storage_parent {
+        Some(StorageParent::SrkTemplate(template)) if !template.is_empty() => {}
+        Some(StorageParent::PersistentSrk(srk))
+            if srk.handle >> 24 == 0x81 && !srk.name.is_empty() => {}
+        _ => {
+            return Err(DeviceIdentityError::InvalidState(
+                "Missing or invalid TPM storage parent",
+            ))
+        }
+    }
     if [
         &ek.template,
         &ek.public,
-        &identity.srk_template,
         &ak.public,
         &ak.private,
         &key.public,
