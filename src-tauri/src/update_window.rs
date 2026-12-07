@@ -2,7 +2,7 @@
 //! replaces the original. It has no database, tray or single-instance lock, and closes once the
 //! service reports the update's outcome.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use tauri::{Builder, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -10,10 +10,10 @@ pub const UPDATE_WINDOW_ID: &str = "update-progress";
 const WINDOW_WIDTH: f64 = 400.0;
 const WINDOW_HEIGHT: f64 = 360.0;
 #[cfg(windows)]
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// The service relaunches the client itself, this only covers a service that never came back.
 #[cfg(windows)]
-const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
+const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 fn update_window_ui_url() -> WebviewUrl {
     if cfg!(any(defguard_client_dev)) {

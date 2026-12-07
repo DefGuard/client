@@ -8,9 +8,10 @@ use std::sync::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::{error::Error, events::EventKey};
+use crate::{error::Error, events::EventKey, window_manager::FULL_VIEW_WINDOW_ID};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
@@ -109,6 +110,27 @@ fn set_state(app: &AppHandle, state: UpdateState) {
     }
 }
 
+/// The full view shows its own snackbar, so this only covers a user who isn't looking at it.
+fn notify_failure(app: &AppHandle, message: &str) {
+    let in_view = app
+        .get_webview_window(FULL_VIEW_WINDOW_ID)
+        .is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+        });
+    if in_view {
+        return;
+    }
+    if let Err(err) = app
+        .notification()
+        .builder()
+        .title("Defguard update failed")
+        .body(message)
+        .show()
+    {
+        warn!("Update failure notification not shown. Reason: {err}");
+    }
+}
+
 /// Starts the update in the background, its progress arrives as `UpdateStateChanged` events.
 pub fn start(app: &AppHandle) -> Result<(), Error> {
     let updater = app.state::<Updater>();
@@ -138,6 +160,7 @@ pub fn start(app: &AppHandle) -> Result<(), Error> {
         *lock(&app.state::<Updater>().cancel) = None;
         if let Err(UpdateFailure { message, retryable }) = result {
             error!("Update failed: {message}");
+            notify_failure(&app, &message);
             set_state(&app, UpdateState::Failed { message, retryable });
         }
     });
