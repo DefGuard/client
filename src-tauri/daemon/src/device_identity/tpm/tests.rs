@@ -13,7 +13,9 @@ fn material() -> ipc::DeviceIdentityMaterial {
                     public: vec![2],
                     certificate_chain_der: vec![vec![3], vec![4]],
                 }),
-                srk_template: vec![5],
+                storage_parent: Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(
+                    vec![5],
+                )),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![6],
                     private: vec![7],
@@ -100,6 +102,7 @@ async fn test_attestation_rpc_rejects_incomplete_material_and_challenges() {
         "ek template",
         "ek public",
         "srk template",
+        "srk parent",
         "ak",
         "ak public",
         "ak private",
@@ -117,7 +120,12 @@ async fn test_attestation_rpc_rejects_incomplete_material_and_challenges() {
             "ek" => material.ek = None,
             "ek template" => material.ek.as_mut().unwrap().template.clear(),
             "ek public" => material.ek.as_mut().unwrap().public.clear(),
-            "srk template" => material.srk_template.clear(),
+            "srk template" => {
+                material.storage_parent = Some(
+                    ipc::tpm_identity_material::StorageParent::SrkTemplate(Vec::new()),
+                );
+            }
+            "srk parent" => material.storage_parent = None,
             "ak" => material.ak = None,
             "ak public" => material.ak.as_mut().unwrap().public.clear(),
             "ak private" => material.ak.as_mut().unwrap().private.clear(),
@@ -171,6 +179,29 @@ async fn test_attestation_rpc_rejects_incomplete_material_and_challenges() {
         };
         assert_eq!(error.code(), Code::InvalidArgument, "{field}");
     }
+}
+
+#[tokio::test]
+async fn test_attestation_rpc_rejects_persistent_srk_parents() {
+    let mut request = request();
+    let Some(ipc::device_identity_material::Backend::Tpm(material)) =
+        &mut request.identity.as_mut().unwrap().backend
+    else {
+        unreachable!()
+    };
+    material.storage_parent = Some(ipc::tpm_identity_material::StorageParent::PersistentSrk(
+        ipc::TpmPersistentSrk {
+            handle: 0x8100_0001,
+            name: vec![1],
+        },
+    ));
+    let Err(error) = DaemonService::default()
+        .attest_device_identity(Request::new(request))
+        .await
+    else {
+        panic!("accepted a persistent SRK parent");
+    };
+    assert_eq!(error.code(), Code::Unimplemented);
 }
 
 #[tokio::test]
@@ -324,7 +355,10 @@ async fn test_create_identity_rpc_returns_complete_material_and_matching_public_
     assert_eq!(public.ek_certificate_chain_der, ek.certificate_chain_der);
     assert_eq!(public.ak_public, ak.public);
     assert!(!ek.template.is_empty());
-    assert!(!identity.srk_template.is_empty());
+    assert!(matches!(
+        &identity.storage_parent,
+        Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(template)) if !template.is_empty()
+    ));
     assert!(!ak.private.is_empty());
     let key = identity.identity_key.unwrap();
     assert!(!key.public.is_empty());

@@ -1,0 +1,30 @@
+.playground-test-window-header {
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  gap: var(--spacing-xl);
+
+  h3 {
+    margin: 0;
+    font: var(--t-body-sm-600);
+  }
+
+  .playground-group {
+    align-items: center;
+  }
+
+  // sized like the real windows so the header is styled at its true width
+  .frame {
+    box-sizing: border-box;
+    border: 1px dashed var(--border-default);
+
+    &.variant-compact {
+      width: 380px;
+      padding: var(--spacing-md) var(--spacing-md) 0;
+    }
+
+    &.variant-desktop {
+      width: 800px;
+    }
+  }
+}

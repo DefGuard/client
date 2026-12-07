@@ -31,7 +31,14 @@ pub enum UpdateState {
     },
     Failed {
         message: String,
+        retryable: bool,
     },
+}
+
+#[derive(Debug)]
+pub struct UpdateFailure {
+    pub message: String,
+    pub retryable: bool,
 }
 
 impl UpdateState {
@@ -129,9 +136,9 @@ pub fn start(app: &AppHandle) -> Result<(), Error> {
             }
         };
         *lock(&app.state::<Updater>().cancel) = None;
-        if let Err(message) = result {
+        if let Err(UpdateFailure { message, retryable }) = result {
             error!("Update failed: {message}");
-            set_state(&app, UpdateState::Failed { message });
+            set_state(&app, UpdateState::Failed { message, retryable });
         }
     });
     Ok(())
@@ -169,8 +176,9 @@ mod platform {
         proto::client::v1::{UpdateProgress, UpdateStage},
     };
     use tauri::AppHandle;
+    use tonic::{Code, Status};
 
-    use super::{set_state, UpdateCapability, UpdateResult, UpdateState};
+    use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState};
 
     const WINDOW_DIR: &str = "defguard-update";
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -189,17 +197,32 @@ mod platform {
         }
     }
 
-    pub(super) async fn run(app: &AppHandle) -> Result<(), String> {
+    /// Policy, version, signature and missing installer errors fail the same way on every try.
+    pub(super) fn failure_for(status: &Status) -> UpdateFailure {
+        UpdateFailure {
+            message: status.message().to_owned(),
+            retryable: matches!(
+                status.code(),
+                Code::Unavailable
+                    | Code::Internal
+                    | Code::Unknown
+                    | Code::DeadlineExceeded
+                    | Code::Aborted
+            ),
+        }
+    }
+
+    pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
         let mut stream = DAEMON_CLIENT
             .clone()
             .start_update(())
             .await
-            .map_err(|status| status.message().to_owned())?
+            .map_err(|status| failure_for(&status))?
             .into_inner();
         while let Some(progress) = stream
             .message()
             .await
-            .map_err(|status| status.message().to_owned())?
+            .map_err(|status| failure_for(&status))?
         {
             let state = state_for(&progress);
             set_state(app, state.clone());
@@ -213,7 +236,10 @@ mod platform {
                 return Ok(());
             }
         }
-        Err("The Defguard service stopped the update unexpectedly.".into())
+        Err(UpdateFailure {
+            message: "The Defguard service stopped the update unexpectedly.".into(),
+            retryable: true,
+        })
     }
 
     fn window_dir() -> PathBuf {
@@ -302,10 +328,13 @@ mod platform {
 mod platform {
     use tauri::AppHandle;
 
-    use super::{UpdateCapability, UpdateResult};
+    use super::{UpdateCapability, UpdateFailure, UpdateResult};
 
-    pub(super) async fn run(_app: &AppHandle) -> Result<(), String> {
-        Err("Automatic updates are only supported on Windows".into())
+    pub(super) async fn run(_app: &AppHandle) -> Result<(), UpdateFailure> {
+        Err(UpdateFailure {
+            message: "Automatic updates are only supported on Windows".into(),
+            retryable: false,
+        })
     }
 
     pub(super) fn clean_up() {}
@@ -337,7 +366,8 @@ mod tests {
     fn only_active_stages_count_as_running() {
         assert!(!UpdateState::Idle.is_running());
         assert!(!UpdateState::Failed {
-            message: String::new()
+            message: String::new(),
+            retryable: true,
         }
         .is_running());
         assert!(UpdateState::Checking.is_running());
@@ -370,6 +400,51 @@ mod tests {
                 "downloaded": 10,
                 "total": 100,
             })
+        );
+    }
+
+    #[test]
+    fn serializes_failure_with_retryable_flag() {
+        let json = serde_json::to_value(UpdateState::Failed {
+            message: "download failed".into(),
+            retryable: true,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "stage": "failed",
+                "message": "download failed",
+                "retryable": true,
+            })
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_transient_service_errors_are_retryable() {
+        use tonic::{Code, Status};
+
+        for code in [Code::Unavailable, Code::Internal, Code::Unknown] {
+            assert!(
+                platform::failure_for(&Status::new(code, "x")).retryable,
+                "{code:?}"
+            );
+        }
+        for code in [
+            Code::FailedPrecondition,
+            Code::NotFound,
+            Code::PermissionDenied,
+            Code::Cancelled,
+        ] {
+            assert!(
+                !platform::failure_for(&Status::new(code, "x")).retryable,
+                "{code:?}"
+            );
+        }
+        assert_eq!(
+            platform::failure_for(&Status::unavailable("download failed: timeout")).message,
+            "download failed: timeout"
         );
     }
 }

@@ -1,24 +1,51 @@
 .update-progress-row {
-  display: grid;
-  grid-template-columns: auto 1fr 40px auto;
-  grid-template-rows: 1fr;
+  display: flex;
+  flex-flow: row nowrap;
   align-items: center;
   column-gap: var(--spacing-lg);
   width: 100%;
-  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-xl);
+  padding: var(--spacing-sm) var(--spacing-lg);
   box-sizing: border-box;
-  border-radius: var(--radius-lg);
-  background-color: var(--bg-white-10);
+  border-radius: var(--radius-xl);
+  background-color: var(--c-saturated-dark-blue-50);
+  user-select: none;
 
   & > .label {
-    font: var(--t-body-sm-500);
+    flex: none;
+    font: var(--t-body-xs-400);
     color: var(--fg-white-100);
     white-space: nowrap;
   }
 
-  & > .value {
-    font: var(--t-body-sm-400);
-    color: var(--fg-white-100);
+  & > .progress {
+    display: flex;
+    flex: 1;
+    flex-flow: row nowrap;
+    align-items: center;
+    column-gap: var(--spacing-md);
+    min-width: 0;
+
+    & > .value {
+      flex: none;
+      width: var(--value-width, auto);
+      font: var(--t-body-xs-600);
+      color: var(--fg-white-100);
+      text-align: left;
+    }
+  }
+
+  & > .error {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font: var(--t-body-xs-500);
+    color: var(--bg-critical-muted);
     text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & > .icon-button {
+    flex: none;
   }
 }

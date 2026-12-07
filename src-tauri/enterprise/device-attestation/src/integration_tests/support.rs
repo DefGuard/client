@@ -49,7 +49,9 @@ pub(super) fn material(seed: u8) -> ipc::DeviceIdentityMaterial {
                     public: vec![seed, 2],
                     certificate_chain_der: vec![vec![seed, 3]],
                 }),
-                srk_template: vec![seed, 4],
+                storage_parent: Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(
+                    vec![seed, 4],
+                )),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],

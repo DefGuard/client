@@ -5,7 +5,7 @@
   height: calc(100dvh - var(--window-decorations-height));
   overflow: hidden;
 
-  #window-header {
+  > .window-header {
     grid-row: 1;
     grid-column: 1 / 3;
   }

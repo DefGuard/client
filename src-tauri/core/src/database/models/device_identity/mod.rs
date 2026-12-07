@@ -1,5 +1,5 @@
 use defguard_client_proto::defguard::client::v1::{
-    device_identity_material, DeviceIdentityMaterial,
+    device_identity_material, tpm_identity_material::StorageParent, DeviceIdentityMaterial,
 };
 use prost::Message;
 use sqlx::SqliteExecutor;
@@ -165,10 +165,15 @@ impl DeviceIdentity {
                 "EK, AK and identity key material are required",
             ));
         };
+        let Some(StorageParent::SrkTemplate(srk_template)) = &identity.storage_parent else {
+            return Err(DeviceIdentityError::InvalidState(
+                "TPM SRK template is missing",
+            ));
+        };
         if [
             &ek.template,
             &ek.public,
-            &identity.srk_template,
+            srk_template,
             &ak.public,
             &ak.private,
             &key.public,

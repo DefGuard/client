@@ -9,4 +9,9 @@
   justify-content: center;
   min-height: 260px;
   width: 100%;
+
+  &.wide {
+    flex: none;
+    width: calc(800px + 2 * var(--spacing-xl) + 2px);
+  }
 }

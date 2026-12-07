@@ -60,20 +60,27 @@ export const UpdateAvailable = ({ info }: Props) => {
           Read in blog
         </button>
       </p>
-      {canInstallInPlace && isActiveUpdate(state) && (
-        <UpdateProgressRow state={state} onCancel={() => void api.cancelUpdate()} />
+      {canInstallInPlace && (isActiveUpdate(state) || state?.stage === 'failed') && (
+        <UpdateProgressRow
+          state={state}
+          onCancel={() => void api.cancelUpdate()}
+          onRetry={() => startUpdate()}
+          retrying={isPending}
+        />
       )}
-      {canInstallInPlace && !isActiveUpdate(state) && (
+      {canInstallInPlace && !isActiveUpdate(state) && !failed && (
         <div className="actions">
           <Button text="Update now" loading={isPending} onClick={() => startUpdate()} />
-          {failed && (
-            <Button
-              text="Download installer"
-              variant={ButtonVariant.Secondary}
-              iconRight={IconKind.OpenInNewWindow}
-              onClick={() => openUrl(info.update_url)}
-            />
-          )}
+        </div>
+      )}
+      {canInstallInPlace && failed && !state.retryable && (
+        <div className="actions">
+          <Button
+            text="Download installer"
+            variant={ButtonVariant.Secondary}
+            iconRight={IconKind.OpenInNewWindow}
+            onClick={() => openUrl(info.update_url)}
+          />
         </div>
       )}
       {!canInstallInPlace && (

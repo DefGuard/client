@@ -5,6 +5,8 @@ export type ActiveUpdateState = Extract<
   { stage: 'checking' | 'downloading' | 'verifying' | 'installing' }
 >;
 
+export type FailedUpdateState = Extract<UpdateState, { stage: 'failed' }>;
+
 export const isActiveUpdate = (
   state: UpdateState | undefined,
 ): state is ActiveUpdateState => {
@@ -35,4 +37,8 @@ export const progressValue = (state: ActiveUpdateState): number | null => {
     return null;
   }
   return state.downloaded / state.total;
+};
+
+export const failureMessage = (state: FailedUpdateState): string => {
+  return state.retryable ? 'Please try again.' : state.message;
 };

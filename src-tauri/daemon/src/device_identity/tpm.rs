@@ -54,7 +54,9 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
                     public: identity.ek.public,
                     certificate_chain_der: identity.ek.certificate_chain_der,
                 }),
-                srk_template: identity.srk_template,
+                storage_parent: Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(
+                    identity.srk_template,
+                )),
                 ak: Some(encode_key(identity.ak)),
                 identity_key: Some(encode_key(identity.identity_key)),
             },
@@ -99,6 +101,17 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
     let identity_key = identity
         .identity_key
         .ok_or_else(|| Status::invalid_argument("Missing identity key blobs"))?;
+    let srk_template = match identity.storage_parent {
+        Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(template)) => {
+            require_bytes(template, "SRK template")?
+        }
+        Some(ipc::tpm_identity_material::StorageParent::PersistentSrk(_)) => {
+            return Err(Status::unimplemented(
+                "Persistent SRK parents are not supported",
+            ));
+        }
+        None => return Err(Status::invalid_argument("Missing SRK template")),
+    };
     // Templates recreate the EK and the parent of the wrapped key blobs. The EK
     // certificate chain can be empty because it is not needed to reload the keys.
     Ok(backend::Identity::Tpm(backend::TpmIdentity {
@@ -107,7 +120,7 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
             public: require_bytes(ek.public, "EK public area")?,
             certificate_chain_der: ek.certificate_chain_der,
         },
-        srk_template: require_bytes(identity.srk_template, "SRK template")?,
+        srk_template,
         ak: decode_key(ak)?,
         identity_key: decode_key(identity_key)?,
     }))

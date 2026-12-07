@@ -455,7 +455,7 @@ export type UpdateState =
   | { stage: 'downloading'; version: string; downloaded: number; total: number | null }
   | { stage: 'verifying'; version: string }
   | { stage: 'installing'; version: string }
-  | { stage: 'failed'; message: string };
+  | { stage: 'failed'; message: string; retryable: boolean };
 
 export type UpdateCapability = {
   supported: boolean;

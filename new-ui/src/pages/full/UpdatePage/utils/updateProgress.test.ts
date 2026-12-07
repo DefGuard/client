@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { isActiveUpdate, progressLabel, progressValue } from './updateProgress';
+import {
+  failureMessage,
+  isActiveUpdate,
+  progressLabel,
+  progressValue,
+} from './updateProgress';
 
 describe('update progress helpers', () => {
   it('treats only running stages as active', () => {
     expect(isActiveUpdate({ stage: 'idle' })).toBe(false);
-    expect(isActiveUpdate({ stage: 'failed', message: 'boom' })).toBe(false);
+    expect(isActiveUpdate({ stage: 'failed', message: 'boom', retryable: true })).toBe(
+      false,
+    );
     expect(isActiveUpdate(undefined)).toBe(false);
     expect(isActiveUpdate({ stage: 'checking' })).toBe(true);
   });
@@ -33,5 +40,18 @@ describe('update progress helpers', () => {
     expect(
       progressLabel({ stage: 'downloading', version: '2.4.0', downloaded: 0, total: 1 }),
     ).toBe('Downloading updates');
+  });
+
+  it('asks to retry transient failures and explains final ones', () => {
+    expect(
+      failureMessage({ stage: 'failed', message: 'download failed', retryable: true }),
+    ).toBe('Please try again.');
+    expect(
+      failureMessage({
+        stage: 'failed',
+        message: 'installer signature rejected',
+        retryable: false,
+      }),
+    ).toBe('installer signature rejected');
   });
 });

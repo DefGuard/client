@@ -1,5 +1,8 @@
 use defguard_client_proto::defguard::{
-    client::v1::{TpmEndorsementKeyMaterial, TpmIdentityMaterial, TpmKeyBlobs},
+    client::v1::{
+        tpm_identity_material::StorageParent, TpmEndorsementKeyMaterial, TpmIdentityMaterial,
+        TpmKeyBlobs,
+    },
     client_types::InstanceInfo,
 };
 use sqlx::SqlitePool;
@@ -30,7 +33,7 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
                     public: vec![seed, 1],
                     certificate_chain_der: vec![vec![seed, 2], vec![seed, 3]],
                 }),
-                srk_template: vec![seed, 4],
+                storage_parent: Some(StorageParent::SrkTemplate(vec![seed, 4])),
                 ak: Some(TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
