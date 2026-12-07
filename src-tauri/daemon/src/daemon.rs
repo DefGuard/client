@@ -22,7 +22,7 @@ use defguard_client_proto::{
             ManagedInterfaceData, ReadInterfaceDataRequest, RemoveInterfaceRequest,
             SaveServiceLocationsRequest, StartUpdateResponse,
         },
-        device_identity::v2::AttestationChallengeSolution,
+        enterprise::attestation::v2::AttestationChallengeSolution,
         enterprise::posture::v2::DevicePostureData,
     },
 };

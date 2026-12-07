@@ -1,4 +1,4 @@
-use defguard_client_proto::defguard::device_identity::v2::TpmAttestationResponse;
+use defguard_client_proto::defguard::enterprise::attestation::v2::TpmAttestationResponse;
 
 use super::*;
 use crate::{

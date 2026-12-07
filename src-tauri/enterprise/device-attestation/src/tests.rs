@@ -4,9 +4,9 @@ use defguard_client_core::{
 };
 use defguard_client_proto::defguard::{
     client_types::EnrollmentStartResponse,
-    device_identity::v2::{
-        attestation_challenge, attestation_identity, CredentialChallenge, IdentityState,
-        TpmAttestationIdentity, TpmAttestationResponse,
+    enterprise::attestation::v2::{
+        attestation_challenge, attestation_identity, AppleEvidence, CredentialChallenge,
+        IdentityState, TpmAttestationIdentity, TpmAttestationResponse,
     },
 };
 use tonic::Status;
@@ -196,7 +196,7 @@ fn test_daemon_responses_must_match_the_challenge_and_backend() {
         AttestationChallengeSolution {
             session_id: "expected".into(),
             result: Some(attestation_challenge_solution::Result::AppleAppAttest(
-                defguard_client_proto::defguard::device_identity::v2::AppleEvidence::default(),
+                AppleEvidence::default(),
             )),
         },
     ] {

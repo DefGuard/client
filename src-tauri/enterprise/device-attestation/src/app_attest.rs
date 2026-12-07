@@ -4,7 +4,7 @@ use defguard_client_device_identity::{
 };
 use defguard_client_proto::defguard::{
     client::v1::{device_identity_material, CreateDeviceIdentityResponse, DeviceIdentityMaterial},
-    device_identity::v2::{
+    enterprise::attestation::v2::{
         attestation_challenge, attestation_challenge_solution, attestation_identity,
         AppleAttestationIdentity, AppleEvidence, AttestationChallenge as ProtoChallenge,
         AttestationChallengeSolution, AttestationIdentity, IdentityErrorCode,

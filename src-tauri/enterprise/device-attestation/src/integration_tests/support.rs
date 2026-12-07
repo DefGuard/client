@@ -22,7 +22,9 @@ use defguard_client_proto::defguard::{
         tpm_identity_material::StorageParent,
     },
     client_types::{self as http, AttestationFinishResponse, AttestationStartResponse},
-    device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
+    enterprise::attestation::v2::{
+        self as identity, attestation_challenge_solution::Result as Proof,
+    },
     enterprise::posture::v2::DevicePostureData,
 };
 use sqlx::SqlitePool;

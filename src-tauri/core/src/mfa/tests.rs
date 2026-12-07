@@ -5,6 +5,7 @@ use defguard_client_proto::defguard::client_types::{
     MfaFlowStepFinishRequest, MfaFlowStepFinishResponse, MfaFlowStepStartResponse,
     MfaSignatureChallenge, MfaStepRejection, MfaStepResult, MfaStepStarted,
 };
+use defguard_client_proto::defguard::enterprise::attestation::v2::PossessionChallenge;
 use reqwest::Url;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -227,7 +228,7 @@ async fn test_mfa_start_rejects_unimplemented_possession_challenge() {
     let server = MockServer::start().await;
     let response = MfaFlowStartResponse {
         outcome: Some(mfa_flow_start_response::Outcome::PossessionChallenge(
-            defguard_client_proto::defguard::device_identity::v2::PossessionChallenge {
+            PossessionChallenge {
                 challenge_id: "proof-required".into(),
                 data: vec![1, 2, 3],
                 expires_at: 1_800_000_000,
