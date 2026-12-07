@@ -7,7 +7,7 @@ const requireEnv = (name: string): string => {
 };
 
 const coreUrl = (): string => requireEnv("CORE_URL");
-const proxyUrl = (): string => requireEnv("PROXY_URL");
+export const proxyUrl = (): string => requireEnv("PROXY_URL");
 
 export interface DeviceConfig {
 	network_id: number;
@@ -137,8 +137,11 @@ export class CoreApi {
 		return this.requestJson<CoreNetwork[]>("GET", "/api/v1/network");
 	}
 
-	async addUserDevice(name: string, pubkey: string): Promise<AddedUserDevice> {
-		const username = process.env.CORE_ADMIN_USER ?? "admin";
+	async addUserDevice(
+		name: string,
+		pubkey: string,
+		username = process.env.CORE_ADMIN_USER ?? "admin",
+	): Promise<AddedUserDevice> {
 		const data = await this.requestJson<{
 			configs: DeviceConfig[];
 			device: { id: number };
@@ -183,7 +186,7 @@ export class CoreApi {
 		await this.request("DELETE", `/api/v1/mfa-flow/${flowId}`);
 	}
 
-	private async startEnrollment(
+	async startEnrollment(
 		username: string,
 		ephemeral: boolean,
 	): Promise<EnrollmentFixture> {

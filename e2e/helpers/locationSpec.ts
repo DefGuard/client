@@ -1,4 +1,4 @@
-import type { CoreApi, CoreNetwork } from "./coreApi.js";
+import { type CoreApi, type CoreNetwork, loggedInCoreApi } from "./coreApi.js";
 
 export const TEST_MFA_FLOW_PREFIX = "e2e-";
 export const BASE_MFA_FLOW_TITLE = `${TEST_MFA_FLOW_PREFIX}totp`;
@@ -100,4 +100,10 @@ export const updateTestNetwork = async (
 ): Promise<void> => {
 	const network = await findTestNetwork(core);
 	await writeTestNetwork(core, network.id, changes);
+};
+
+export const mochaHooks = {
+	beforeEach: async () => {
+		await resetTestNetwork(await loggedInCoreApi());
+	},
 };
