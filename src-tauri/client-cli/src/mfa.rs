@@ -380,6 +380,7 @@ async fn start_session(
 
     debug!("Starting MFA session for location {}", location.name);
     let contract = instance.mfa_contract;
+    let instance_id = instance.id;
     let start = mfa::mfa_start(
         contract,
         proxy_url.clone(),
@@ -388,6 +389,9 @@ async fn start_session(
             pubkey: wireguard_keys.pubkey,
             posture_data,
             selected_methods,
+        },
+        async move |challenge| {
+            defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
         },
     )
     .await
