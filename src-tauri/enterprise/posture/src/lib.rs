@@ -4,4 +4,4 @@ extern crate log;
 pub mod inspector;
 pub mod posture;
 
-pub use posture::{authorize_posture_session, get_posture_data, request_posture_authorization};
+pub use posture::{authorize_posture_session, authorize_service_location, get_posture_data};

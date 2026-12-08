@@ -14,8 +14,8 @@ use std::{
 
 use defguard_client_core::error::Error as CoreError;
 use defguard_client_posture::{
+    authorize_service_location,
     inspector::{device_posture_data, DiskEncryptionTarget},
-    request_posture_authorization,
 };
 use defguard_client_proto::defguard::client::v1::ServiceLocation;
 use futures_util::{stream, StreamExt};
@@ -219,7 +219,7 @@ async fn authorize_pending(pending: Vec<PostureAuthorizationRequest>) -> Posture
                 return None;
             };
 
-            match request_posture_authorization(
+            match authorize_service_location(
                 &request.proxy_url,
                 request.device_pubkey.clone(),
                 request.core_location_id,

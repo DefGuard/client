@@ -19,10 +19,10 @@ use defguard_client_proto::{
             desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
             AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, CreateInterfaceRequest,
             DeleteServiceLocationsRequest, InterfaceData, ListInterfacesResponse,
-            ManagedInterfaceData, ReadInterfaceDataRequest, RemoveInterfaceRequest,
-            SaveServiceLocationsRequest, StartUpdateResponse,
+            ManagedInterfaceData, ProvePossessionRequest, ReadInterfaceDataRequest,
+            RemoveInterfaceRequest, SaveServiceLocationsRequest, StartUpdateResponse,
         },
-        enterprise::attestation::v2::AttestationChallengeSolution,
+        enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
         enterprise::posture::v2::DevicePostureData,
     },
 };
@@ -412,6 +412,17 @@ impl DesktopDaemonService for DaemonService {
     ) -> Result<Response<AttestationChallengeSolution>, Status> {
         self.device_identity
             .attest(request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn prove_possession(
+        &self,
+        request: tonic::Request<ProvePossessionRequest>,
+    ) -> Result<Response<Signature>, Status> {
+        self.device_identity
+            .prove_possession(request.into_inner())
             .await
             .map(Response::new)
     }

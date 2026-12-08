@@ -8,14 +8,20 @@ use defguard_client_core::{
     error::Error,
     proxy::post_with_headers,
 };
-use defguard_client_proto::defguard::enterprise::posture::v2::{
-    DevicePostureCheckRequest, DevicePostureCheckResponse, DevicePostureData,
+use defguard_client_proto::defguard::enterprise::{
+    attestation::v2::{PossessionChallenge, PossessionChallengeSolution},
+    posture::v2::{DevicePostureCheckRequest, DevicePostureCheckResponse, DevicePostureData},
 };
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
 
 #[cfg(not(windows))]
 use crate::inspector::{device_posture_data, DiskEncryptionTarget};
+
+mod possession;
+
+#[cfg(test)]
+mod tests;
 
 const POSTURE_ENDPOINT: &str = "/api/v1/posture/connect";
 
@@ -44,28 +50,33 @@ pub async fn authorize_posture_session(location: &Location<Id>) -> Result<Option
 
     let posture_data = get_posture_data().await?;
 
-    request_posture_authorization(
+    let instance_id = location.instance_id;
+    authorize_with_proof(
         &instance.proxy_url,
-        keys.pubkey,
-        location.network_id,
-        token,
-        posture_data,
+        DevicePostureCheckRequest {
+            location_id: location.network_id,
+            pubkey: keys.pubkey,
+            device_posture_data: Some(posture_data),
+            token: Some(token),
+            possession_challenge_solution: None,
+        },
+        async move |challenge| possession::solve(instance_id, challenge).await,
     )
     .await
 }
 
 /// Sends a posture check to the proxy and returns the optional runtime preshared key on approval.
 ///
-/// Note `device_pubkey` is the *device's* WireGuard public key, not a remote peer key, and
-/// `location_id` is core's `WireguardNetwork` id (`Location::network_id`), not the client-local
-/// location id.
-pub async fn request_posture_authorization(
+/// `device_pubkey` is the device's WireGuard public key. `location_id` is Core's location ID
+/// (`Location::network_id`). Service locations cannot answer a possession challenge.
+pub async fn authorize_service_location(
     proxy_url: &str,
     device_pubkey: String,
     location_id: Id,
     token: String,
     posture_data: DevicePostureData,
 ) -> Result<Option<String>, Error> {
+    debug!("Authorizing posture session for location {location_id}");
     let request = DevicePostureCheckRequest {
         location_id,
         pubkey: device_pubkey,
@@ -73,36 +84,91 @@ pub async fn request_posture_authorization(
         token: Some(token),
         possession_challenge_solution: None,
     };
-
-    let url = Url::parse(proxy_url)
-        .map_err(|e| Error::InternalError(format!("Invalid proxy URL: {e}")))?
-        .join(POSTURE_ENDPOINT)
-        .map_err(|e| Error::InternalError(format!("Failed to build posture URL: {e}")))?;
-
-    debug!("Sending posture check request to {url}");
-    let response = post_with_headers(url, &request)
+    let url = posture_url(proxy_url)?;
+    let response = send_posture_request(&url, &request)
         .await
-        .map_err(|e| Error::ServiceUnavailable(e.to_string()))?;
+        .inspect_err(|error| {
+            log_posture_failure(location_id, error);
+        })?;
+    if response.possession_challenge.is_some() {
+        warn!("Device identity proof is not supported for service location {location_id}");
+        return Err(Error::PostureCheckFailed(
+            "Device identity proof is not supported for service locations".into(),
+        ));
+    }
+    info!("Posture check approved for location {location_id}");
+    Ok((!response.preshared_key.is_empty()).then_some(response.preshared_key))
+}
 
-    match response.status() {
-        StatusCode::OK => {
-            let body: DevicePostureCheckResponse = response
-                .json()
-                .await
-                .map_err(|e| Error::HttpError(e.to_string()))?;
-            if body.possession_challenge.is_some() {
-                // Core withholds the PSK until the device proves possession of its identity key.
-                error!(
-                    "Core requires a device identity proof for location {location_id}, which this \
-                    client does not support yet"
-                );
+async fn authorize_with_proof(
+    proxy_url: &str,
+    mut request: DevicePostureCheckRequest,
+    solve: impl AsyncFnOnce(PossessionChallenge) -> Result<PossessionChallengeSolution, Error>,
+) -> Result<Option<String>, Error> {
+    let location_id = request.location_id;
+    debug!("Authorizing posture session for location {location_id}");
+    let result = async {
+        let url = posture_url(proxy_url)?;
+        let mut response = send_posture_request(&url, &request).await?;
+        if let Some(challenge) = response.possession_challenge {
+            // Core withholds the PSK while proof is pending. A response carrying both is invalid.
+            if !response.preshared_key.is_empty()
+                || challenge.challenge_id.is_empty()
+                || challenge.data.is_empty()
+            {
                 return Err(Error::PostureCheckFailed(
-                    "Device identity proof required, not supported by this client yet".into(),
+                    "Invalid device identity challenge".into(),
                 ));
             }
-            info!("Posture check approved for location {location_id}");
-            Ok((!body.preshared_key.is_empty()).then_some(body.preshared_key))
+            // Core binds the challenge to the original posture data. Change only the solution.
+            debug!("Answering device identity challenge for location {location_id}");
+            request.possession_challenge_solution = Some(solve(challenge).await?);
+            info!("Built device identity proof for location {location_id}");
+            response = send_posture_request(&url, &request).await?;
+            // Each attempt answers at most one challenge. Stop if Core asks for another proof.
+            if response.possession_challenge.is_some() {
+                return Err(Error::PostureCheckFailed(
+                    "Core returned a second device identity challenge".into(),
+                ));
+            }
         }
+        Ok((!response.preshared_key.is_empty()).then_some(response.preshared_key))
+    }
+    .await;
+    match &result {
+        Ok(_) => info!("Posture check approved for location {location_id}"),
+        Err(error) => log_posture_failure(location_id, error),
+    }
+    result
+}
+
+fn log_posture_failure(location_id: Id, error: &Error) {
+    if matches!(error, Error::PostureCheckFailed(_)) {
+        warn!("Posture check did not approve location {location_id}");
+    } else {
+        error!("Could not complete posture check for location {location_id}");
+    }
+}
+
+fn posture_url(proxy_url: &str) -> Result<Url, Error> {
+    Url::parse(proxy_url)
+        .map_err(|e| Error::InternalError(format!("Invalid proxy URL: {e}")))?
+        .join(POSTURE_ENDPOINT)
+        .map_err(|e| Error::InternalError(format!("Failed to build posture URL: {e}")))
+}
+
+async fn send_posture_request(
+    url: &Url,
+    request: &DevicePostureCheckRequest,
+) -> Result<DevicePostureCheckResponse, Error> {
+    let response = post_with_headers(url.clone(), request)
+        .await
+        .map_err(|e| Error::ServiceUnavailable(e.to_string()))?;
+    match response.status() {
+        StatusCode::OK => response
+            .json()
+            .await
+            .map_err(|e| Error::HttpError(e.to_string())),
         StatusCode::FORBIDDEN => {
             #[derive(Deserialize)]
             struct PostureRejection {
@@ -112,10 +178,6 @@ pub async fn request_posture_authorization(
                 .json()
                 .await
                 .map_err(|e| Error::HttpError(e.to_string()))?;
-            error!(
-                "Posture check rejected for location {location_id}: {}",
-                body.error
-            );
             Err(Error::PostureCheckFailed(body.error))
         }
         status if status.is_server_error() => Err(Error::ServiceUnavailable(format!(
@@ -144,131 +206,5 @@ pub async fn get_posture_data() -> Result<DevicePostureData, Error> {
     #[cfg(not(windows))]
     {
         Ok(device_posture_data(DiskEncryptionTarget::ClientDatabase))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use wiremock::{
-        matchers::{body_partial_json, method, path},
-        Mock, MockServer, ResponseTemplate,
-    };
-
-    use super::*;
-
-    async fn request(server: &MockServer) -> Result<Option<String>, Error> {
-        request_posture_authorization(
-            &server.uri(),
-            "device-key".into(),
-            42,
-            "polling-token".into(),
-            DevicePostureData::default(),
-        )
-        .await
-    }
-
-    #[tokio::test]
-    async fn test_approved_posture_returns_preshared_key() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path(POSTURE_ENDPOINT))
-            .and(body_partial_json(json!({
-                "location_id": 42,
-                "pubkey": "device-key",
-                "token": "polling-token",
-                "device_posture_data": {},
-            })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "preshared_key": "session-key",
-            })))
-            .mount(&server)
-            .await;
-
-        assert_eq!(
-            request(&server).await.unwrap().as_deref(),
-            Some("session-key")
-        );
-    }
-
-    #[tokio::test]
-    async fn test_approval_with_empty_key_returns_none() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path(POSTURE_ENDPOINT))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "preshared_key": "",
-            })))
-            .mount(&server)
-            .await;
-
-        assert_eq!(request(&server).await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn test_forbidden_response_is_a_posture_failure() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path(POSTURE_ENDPOINT))
-            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-                "error": "disk encryption required",
-            })))
-            .mount(&server)
-            .await;
-
-        let err = request(&server).await.unwrap_err();
-        assert!(matches!(
-            err,
-            Error::PostureCheckFailed(message) if message == "disk encryption required"
-        ));
-    }
-
-    #[tokio::test]
-    async fn test_server_error_is_service_unavailable() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path(POSTURE_ENDPOINT))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
-            .await;
-
-        assert!(matches!(
-            request(&server).await.unwrap_err(),
-            Error::ServiceUnavailable(_)
-        ));
-    }
-
-    #[tokio::test]
-    async fn test_malformed_success_response_is_an_http_error() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path(POSTURE_ENDPOINT))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "unexpected": true })))
-            .mount(&server)
-            .await;
-
-        assert!(matches!(
-            request(&server).await.unwrap_err(),
-            Error::HttpError(_)
-        ));
-    }
-
-    #[tokio::test]
-    async fn test_transport_failure_is_service_unavailable() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
-
-        let err = request_posture_authorization(
-            &unavailable_url,
-            "device-key".into(),
-            42,
-            "polling-token".into(),
-            DevicePostureData::default(),
-        )
-        .await
-        .unwrap_err();
-
-        assert!(matches!(err, Error::ServiceUnavailable(_)));
     }
 }

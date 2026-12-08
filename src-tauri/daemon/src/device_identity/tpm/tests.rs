@@ -315,7 +315,7 @@ fn test_backend_failures_have_distinct_creation_statuses_and_attestation_codes()
         ),
     ] {
         assert_eq!(error_code(&error), expected);
-        assert_eq!(creation_error(error).code(), status);
+        assert_eq!(identity_error(error).code(), status);
     }
 }
 
@@ -389,4 +389,16 @@ async fn test_cancelling_a_request_keeps_the_tpm_operation_serialized() {
     .await
     .unwrap()
     .unwrap();
+}
+
+#[tokio::test]
+async fn test_possession_rpc_rejects_empty_data_before_accessing_tpm() {
+    let daemon = DaemonService::default();
+    let result = daemon
+        .prove_possession(Request::new(ipc::ProvePossessionRequest {
+            identity: Some(material()),
+            data: Vec::new(),
+        }))
+        .await;
+    assert_eq!(result.unwrap_err().code(), Code::InvalidArgument);
 }
