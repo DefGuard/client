@@ -1,7 +1,7 @@
 //! Coordinates device identity RPCs in the daemon.
 //!
 //! A TPM has limited slots for sessions and loaded objects. Identity creation
-//! and attestation share a lock so concurrent RPCs do not compete for those slots.
+//! and proof operations share a lock so concurrent RPCs do not compete for those slots.
 //! Cancelling an RPC does not stop TPM work that is already running, so the task
 //! performing the operation owns the lock until that work finishes.
 
@@ -9,8 +9,11 @@
 use std::{future::Future, sync::Arc};
 
 use defguard_client_proto::defguard::{
-    client::v1::{AttestDeviceIdentityRequest, CreateDeviceIdentityResponse},
-    enterprise::attestation::v2::AttestationChallengeSolution,
+    client::v1::{
+        AttestDeviceIdentityRequest, CreateDeviceIdentityResponse,
+        ProveDeviceIdentityPossessionRequest,
+    },
+    enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
 };
 #[cfg(any(target_os = "linux", windows))]
 use tokio::sync::Mutex;
@@ -40,6 +43,25 @@ impl DeviceIdentityService {
         // Reject incomplete IPC requests before taking the TPM operation lock.
         let request = tpm::prepare(request)?;
         self.run(tpm::attest(request)).await
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) async fn prove_possession(
+        &self,
+        request: ProveDeviceIdentityPossessionRequest,
+    ) -> Result<Signature, Status> {
+        let (identity, challenge) = tpm::prepare_possession(request)?;
+        self.run(tpm::prove_possession(identity, challenge)).await
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub(crate) async fn prove_possession(
+        &self,
+        _request: ProveDeviceIdentityPossessionRequest,
+    ) -> Result<Signature, Status> {
+        Err(Status::unimplemented(
+            "TPM possession is only supported on Linux and Windows",
+        ))
     }
 
     #[cfg(any(target_os = "linux", windows))]

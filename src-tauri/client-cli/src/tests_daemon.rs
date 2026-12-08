@@ -16,9 +16,10 @@ use defguard_client_proto::defguard::{
         desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
         AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, CreateInterfaceRequest,
         DeleteServiceLocationsRequest, InterfaceData, ManagedInterfaceData, Peer,
-        ReadInterfaceDataRequest, RemoveInterfaceRequest, SaveServiceLocationsRequest,
+        ProveDeviceIdentityPossessionRequest, ReadInterfaceDataRequest, RemoveInterfaceRequest,
+        SaveServiceLocationsRequest,
     },
-    enterprise::attestation::v2::AttestationChallengeSolution,
+    enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
 };
 use defguard_core::{
     connection::active_state::active_state,
@@ -73,6 +74,13 @@ impl DesktopDaemonService for MockDaemon {
         &self,
         _req: Request<AttestDeviceIdentityRequest>,
     ) -> Result<Response<AttestationChallengeSolution>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
+
+    async fn prove_device_identity_possession(
+        &self,
+        _request: Request<ProveDeviceIdentityPossessionRequest>,
+    ) -> Result<Response<Signature>, Status> {
         Err(Status::unimplemented("not mocked"))
     }
 

@@ -1,7 +1,7 @@
 //! Converts daemon IPC messages to and from the TPM backend.
 //!
 //! The caller persists the reloadable identity material and sends it back for each
-//! attestation. The daemon keeps no identity store.
+//! proof operation. The daemon keeps no identity store.
 
 use defguard_client_device_identity as backend;
 use defguard_client_proto::defguard::{
@@ -22,10 +22,10 @@ pub(super) struct PreparedAttestation {
 }
 
 pub(super) async fn create() -> Result<ipc::CreateDeviceIdentityResponse, Status> {
-    let identity = backend::create_identity().await.map_err(creation_error)?;
+    let identity = backend::create_identity().await.map_err(identity_error)?;
     let public = backend::attestation_identity(&identity)
         .await
-        .map_err(creation_error)?;
+        .map_err(identity_error)?;
     let backend::AttestationIdentity::Tpm(public) = public else {
         return Err(Status::unimplemented("Only TPM identities are supported"));
     };
@@ -199,6 +199,44 @@ pub(super) async fn attest(
     })
 }
 
+pub(super) fn prepare_possession(
+    request: ipc::ProveDeviceIdentityPossessionRequest,
+) -> Result<(backend::Identity, backend::PossessionChallenge), Status> {
+    let identity = decode_identity(
+        request
+            .identity
+            .ok_or_else(|| Status::invalid_argument("Missing identity material"))?,
+    )?;
+    let data = require_bytes(request.data, "possession challenge data")?;
+    Ok((identity, backend::PossessionChallenge { data }))
+}
+
+pub(super) async fn prove_possession(
+    identity: backend::Identity,
+    challenge: backend::PossessionChallenge,
+) -> Result<proto::Signature, Status> {
+    let proof = backend::prove_possession(&identity, &challenge)
+        .await
+        .map_err(identity_error)?;
+    match proof {
+        backend::PossessionProof::Signature(signature) => Ok(encode_signature(signature)),
+        backend::PossessionProof::AppleAssertion(_) => Err(Status::internal(
+            "TPM possession returned an unexpected backend",
+        )),
+    }
+}
+
+fn encode_signature(signature: backend::Signature) -> proto::Signature {
+    let algorithm = match signature.algorithm {
+        backend::SignatureAlgorithm::EcdsaSha256 => proto::SignatureAlgorithm::EcdsaSha256,
+        backend::SignatureAlgorithm::RsaSsaSha256 => proto::SignatureAlgorithm::RsaSsaSha256,
+    };
+    proto::Signature {
+        algorithm: algorithm.into(),
+        signature: signature.bytes,
+    }
+}
+
 fn encode_attestation(
     response: backend::AttestationResponse,
 ) -> Result<proto::attestation_challenge_solution::Result, Status> {
@@ -213,10 +251,6 @@ fn encode_attestation(
     };
     // Preserve the backend's signature encoding. Core verifies it against the
     // original attestation bytes and the declared algorithm.
-    let algorithm = match evidence.signature.algorithm {
-        backend::SignatureAlgorithm::EcdsaSha256 => proto::SignatureAlgorithm::EcdsaSha256,
-        backend::SignatureAlgorithm::RsaSsaSha256 => proto::SignatureAlgorithm::RsaSsaSha256,
-    };
     Ok(proto::attestation_challenge_solution::Result::Tpm(
         proto::TpmAttestationResponse {
             activation_secret,
@@ -226,17 +260,14 @@ fn encode_attestation(
                 ak_public: evidence.ak_public,
                 identity_public: evidence.identity_public,
                 attest: evidence.attest,
-                signature: Some(proto::Signature {
-                    algorithm: algorithm.into(),
-                    signature: evidence.signature.bytes,
-                }),
+                signature: Some(encode_signature(evidence.signature)),
             }),
         },
     ))
 }
 
-/// Reports key creation failures as RPC statuses because Core has not yet issued a challenge.
-fn creation_error(error: backend::DeviceIdentityError) -> Status {
+/// Reports local TPM failures to callers that handle the connection outcome.
+fn identity_error(error: backend::DeviceIdentityError) -> Status {
     use backend::DeviceIdentityError;
     let message = error.to_string();
     match error {

@@ -382,6 +382,13 @@ impl DesktopDaemonService for MockDaemon {
         self.proof.clone().map(Response::new)
     }
 
+    async fn prove_device_identity_possession(
+        &self,
+        _request: Request<ipc::ProveDeviceIdentityPossessionRequest>,
+    ) -> Result<Response<identity::Signature>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
+
     async fn create_interface(
         &self,
         _: Request<ipc::CreateInterfaceRequest>,
