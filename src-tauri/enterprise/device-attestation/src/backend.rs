@@ -3,7 +3,7 @@ use defguard_client_proto::defguard::{
         desktop_daemon_service_client::DesktopDaemonServiceClient, AttestDeviceIdentityRequest,
         CreateDeviceIdentityResponse, DeviceIdentityMaterial,
     },
-    device_identity::v2::{
+    enterprise::attestation::v2::{
         attestation_challenge_solution, attestation_identity, AttestationChallenge,
         AttestationChallengeSolution, AttestationIdentity, IdentityErrorCode,
     },

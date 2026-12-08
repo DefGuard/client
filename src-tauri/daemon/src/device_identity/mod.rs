@@ -10,7 +10,7 @@ use std::{future::Future, sync::Arc};
 
 use defguard_client_proto::defguard::{
     client::v1::{AttestDeviceIdentityRequest, CreateDeviceIdentityResponse},
-    device_identity::v2::AttestationChallengeSolution,
+    enterprise::attestation::v2::AttestationChallengeSolution,
 };
 #[cfg(any(target_os = "linux", windows))]
 use tokio::sync::Mutex;

@@ -1,5 +1,5 @@
 use defguard_client_core::database::models::device_identity::DeviceIdentity;
-use defguard_client_proto::defguard::device_identity::v2::{
+use defguard_client_proto::defguard::enterprise::attestation::v2::{
     attestation_challenge_solution::Result as Proof, AttestationChallengeSolution,
     IdentityErrorCode,
 };

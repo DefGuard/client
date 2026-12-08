@@ -6,7 +6,7 @@
 use defguard_client_device_identity as backend;
 use defguard_client_proto::defguard::{
     client::v1::{self as ipc, tpm_identity_material::StorageParent},
-    device_identity::v2 as proto,
+    enterprise::attestation::v2 as proto,
 };
 use tonic::Status;
 

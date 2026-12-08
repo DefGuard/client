@@ -13,7 +13,7 @@ use defguard_client_core::{
 };
 use defguard_client_proto::defguard::{
     client_types::{AttestationFinishResponse, AttestationStartResponse},
-    device_identity::v2::{
+    enterprise::attestation::v2::{
         attestation_challenge_solution, AttestationChallenge, AttestationChallengeSolution,
         AttestationIdentity, AttestationStatus, IdentityErrorCode,
     },

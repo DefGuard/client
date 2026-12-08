@@ -2,7 +2,7 @@ use defguard_client_core::database::models::device_identity::DeviceIdentity;
 use defguard_client_proto::defguard::{
     client::v1::device_identity_material::Backend as Material,
     client_types::AttestationStartResponse,
-    device_identity::v2::{
+    enterprise::attestation::v2::{
         attestation_challenge, attestation_challenge_solution::Result as Proof,
         attestation_identity, AppleAttestationIdentity, AttestationChallenge,
         AttestationChallengeSolution, AttestationIdentity,
