@@ -200,7 +200,7 @@ pub(super) async fn attest(
 }
 
 pub(super) fn prepare_possession(
-    request: ipc::ProveDeviceIdentityPossessionRequest,
+    request: ipc::ProvePossessionRequest,
 ) -> Result<(backend::Identity, backend::PossessionChallenge), Status> {
     let identity = decode_identity(
         request

@@ -395,7 +395,7 @@ async fn test_cancelling_a_request_keeps_the_tpm_operation_serialized() {
 async fn test_possession_rpc_rejects_empty_data_before_accessing_tpm() {
     let daemon = DaemonService::default();
     let result = daemon
-        .prove_device_identity_possession(Request::new(ipc::ProveDeviceIdentityPossessionRequest {
+        .prove_possession(Request::new(ipc::ProvePossessionRequest {
             identity: Some(material()),
             data: Vec::new(),
         }))

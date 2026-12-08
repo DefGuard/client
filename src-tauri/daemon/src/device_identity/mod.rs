@@ -10,8 +10,7 @@ use std::{future::Future, sync::Arc};
 
 use defguard_client_proto::defguard::{
     client::v1::{
-        AttestDeviceIdentityRequest, CreateDeviceIdentityResponse,
-        ProveDeviceIdentityPossessionRequest,
+        AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, ProvePossessionRequest,
     },
     enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
 };
@@ -48,7 +47,7 @@ impl DeviceIdentityService {
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) async fn prove_possession(
         &self,
-        request: ProveDeviceIdentityPossessionRequest,
+        request: ProvePossessionRequest,
     ) -> Result<Signature, Status> {
         // Reject incomplete requests before acquiring the lock shared with enrollment.
         let (identity, challenge) = tpm::prepare_possession(request)?;
@@ -58,7 +57,7 @@ impl DeviceIdentityService {
     #[cfg(not(any(target_os = "linux", windows)))]
     pub(crate) async fn prove_possession(
         &self,
-        _request: ProveDeviceIdentityPossessionRequest,
+        _request: ProvePossessionRequest,
     ) -> Result<Signature, Status> {
         Err(Status::unimplemented(
             "TPM possession is only supported on Linux and Windows",

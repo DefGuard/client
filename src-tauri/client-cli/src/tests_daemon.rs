@@ -16,7 +16,7 @@ use defguard_client_proto::defguard::{
         desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
         AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, CreateInterfaceRequest,
         DeleteServiceLocationsRequest, InterfaceData, ManagedInterfaceData, Peer,
-        ProveDeviceIdentityPossessionRequest, ReadInterfaceDataRequest, RemoveInterfaceRequest,
+        ProvePossessionRequest, ReadInterfaceDataRequest, RemoveInterfaceRequest,
         SaveServiceLocationsRequest,
     },
     enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
@@ -77,9 +77,9 @@ impl DesktopDaemonService for MockDaemon {
         Err(Status::unimplemented("not mocked"))
     }
 
-    async fn prove_device_identity_possession(
+    async fn prove_possession(
         &self,
-        _request: Request<ProveDeviceIdentityPossessionRequest>,
+        _request: Request<ProvePossessionRequest>,
     ) -> Result<Response<Signature>, Status> {
         Err(Status::unimplemented("not mocked"))
     }

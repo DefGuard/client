@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "TpmKeyBlobs",
             "CreateDeviceIdentityResponse",
             "AttestDeviceIdentityRequest",
-            "ProveDeviceIdentityPossessionRequest",
+            "ProvePossessionRequest",
             "AttestationChallengeSolution",
             "TpmAttestationResponse",
             "AttestationFinishRequest",

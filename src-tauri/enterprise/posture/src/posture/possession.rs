@@ -12,7 +12,7 @@ use defguard_client_core::{
 };
 #[cfg(any(target_os = "linux", windows))]
 use defguard_client_proto::defguard::{
-    client::v1::ProveDeviceIdentityPossessionRequest,
+    client::v1::ProvePossessionRequest,
     enterprise::attestation::v2::{possession_challenge_solution, SignatureAlgorithm},
 };
 
@@ -37,7 +37,7 @@ pub(super) async fn solve(
     // Send the original challenge bytes. The daemon hashes them when producing the signature.
     let signature = DAEMON_CLIENT
         .clone()
-        .prove_device_identity_possession(ProveDeviceIdentityPossessionRequest {
+        .prove_possession(ProvePossessionRequest {
             identity: Some(identity.material),
             data: challenge.data,
         })
