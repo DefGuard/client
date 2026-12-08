@@ -215,6 +215,7 @@ pub(super) async fn prove_possession(
     identity: backend::Identity,
     challenge: backend::PossessionChallenge,
 ) -> Result<proto::Signature, Status> {
+    // The backend signs a digest of the original Core bytes with the reloaded identity key.
     let proof = backend::prove_possession(&identity, &challenge)
         .await
         .map_err(identity_error)?;

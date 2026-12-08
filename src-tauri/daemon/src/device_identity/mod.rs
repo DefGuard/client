@@ -50,6 +50,7 @@ impl DeviceIdentityService {
         &self,
         request: ProveDeviceIdentityPossessionRequest,
     ) -> Result<Signature, Status> {
+        // Reject incomplete requests before acquiring the lock shared with enrollment.
         let (identity, challenge) = tpm::prepare_possession(request)?;
         self.run(tpm::prove_possession(identity, challenge)).await
     }

@@ -268,3 +268,25 @@ async fn test_service_location_still_rejects_a_challenge() {
         Err(Error::PostureCheckFailed(_))
     ));
 }
+
+#[tokio::test]
+async fn test_posture_rejects_an_approval_that_also_contains_a_challenge() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(POSTURE_ENDPOINT))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(DevicePostureCheckResponse {
+                preshared_key: "session-key".into(),
+                possession_challenge: Some(challenge()),
+            }),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = authorize_with_proof(&server.uri(), original_request(), async |_| {
+        panic!("a response containing both a PSK and a challenge must not invoke the signer")
+    })
+    .await;
+    assert!(matches!(result, Err(Error::PostureCheckFailed(_))));
+}

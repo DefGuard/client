@@ -61,9 +61,8 @@ pub async fn authorize_posture_session(location: &Location<Id>) -> Result<Option
 
 /// Sends a posture check to the proxy and returns the optional runtime preshared key on approval.
 ///
-/// Note `device_pubkey` is the *device's* WireGuard public key, not a remote peer key, and
-/// `location_id` is core's `WireguardNetwork` id (`Location::network_id`), not the client-local
-/// location id.
+/// Service locations use this entry point without an enrolled identity, so a challenge is an error.
+/// Pass the device's WireGuard public key and Core's location ID (`Location::network_id`).
 pub async fn request_posture_authorization(
     proxy_url: &str,
     device_pubkey: String,
@@ -128,6 +127,7 @@ async fn authorize_attempt(
 
     let mut response = send_posture_request(&url, request).await?;
     if let Some(challenge) = response.possession_challenge {
+        // Core withholds the PSK while proof is pending. A response carrying both is invalid.
         if !response.preshared_key.is_empty()
             || challenge.challenge_id.is_empty()
             || challenge.data.is_empty()
@@ -142,7 +142,12 @@ async fn authorize_attempt(
             request.location_id
         );
         request.possession_challenge_solution = Some(solve(challenge).await?);
+        info!(
+            "Built device identity proof for location {}",
+            request.location_id
+        );
         response = send_posture_request(&url, request).await?;
+        // Each attempt answers at most one challenge. Stop if Core asks for another proof.
         if response.possession_challenge.is_some() {
             return Err(Error::PostureCheckFailed(
                 "Core returned a second device identity challenge".into(),

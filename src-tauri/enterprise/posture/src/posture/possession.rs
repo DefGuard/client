@@ -27,11 +27,14 @@ pub(super) async fn solve(
         .ok_or_else(|| {
             Error::PostureCheckFailed("No enrolled device identity is available".into())
         })?;
+    // Core can validate proofs only for a registered identity. Local key material can exist
+    // before Core acknowledges it.
     let identity_id = identity.identity_id.ok_or_else(|| {
         Error::PostureCheckFailed(
             "The enrolled device identity has not been acknowledged by Core".into(),
         )
     })?;
+    // Send the original challenge bytes. The daemon hashes them when producing the signature.
     let signature = DAEMON_CLIENT
         .clone()
         .prove_device_identity_possession(ProveDeviceIdentityPossessionRequest {
