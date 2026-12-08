@@ -7,7 +7,7 @@ use wiremock::{
 use super::*;
 
 async fn request(server: &MockServer) -> Result<Option<String>, Error> {
-    request_posture_authorization(
+    authorize_service_location(
         &server.uri(),
         "device-key".into(),
         42,
@@ -108,7 +108,7 @@ async fn test_transport_failure_is_service_unavailable() {
     let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
 
-    let err = request_posture_authorization(
+    let err = authorize_service_location(
         &unavailable_url,
         "device-key".into(),
         42,

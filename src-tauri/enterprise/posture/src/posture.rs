@@ -69,7 +69,7 @@ pub async fn authorize_posture_session(location: &Location<Id>) -> Result<Option
 ///
 /// `device_pubkey` is the device's WireGuard public key. `location_id` is Core's location ID
 /// (`Location::network_id`). Service locations cannot answer a possession challenge.
-pub async fn request_posture_authorization(
+pub async fn authorize_service_location(
     proxy_url: &str,
     device_pubkey: String,
     location_id: Id,
