@@ -122,15 +122,16 @@ async fn test_transport_failure_is_service_unavailable() {
 }
 
 fn original_request() -> DevicePostureCheckRequest {
-    posture_request(
-        "device-key".into(),
-        42,
-        "polling-token".into(),
-        DevicePostureData {
+    DevicePostureCheckRequest {
+        location_id: 42,
+        pubkey: "device-key".into(),
+        token: Some("polling-token".into()),
+        device_posture_data: Some(DevicePostureData {
             os_type: "linux".into(),
             ..Default::default()
-        },
-    )
+        }),
+        possession_challenge_solution: None,
+    }
 }
 
 fn challenge() -> PossessionChallenge {
@@ -265,7 +266,8 @@ async fn test_service_location_still_rejects_a_challenge() {
         .await;
     assert!(matches!(
         request(&server).await,
-        Err(Error::PostureCheckFailed(_))
+        Err(Error::PostureCheckFailed(message))
+            if message == "Device identity proof is not supported for service locations"
     ));
 }
 
