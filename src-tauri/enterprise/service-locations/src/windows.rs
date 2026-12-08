@@ -417,8 +417,8 @@ impl ServiceLocationManager {
             .load_service_location(instance_id, location_pubkey)?
             .ok_or_else(|| {
                 ServiceLocationError::LoadError(format!(
-                    "Service location with pubkey {} for instance {} not found",
-                    location_pubkey, instance_id
+                    "Service location with pubkey {location_pubkey} for instance {instance_id} \
+                    not found"
                 ))
             })?;
 
@@ -476,6 +476,26 @@ impl ServiceLocationManager {
         debug!("Service location state reset completed.");
 
         Ok(())
+    }
+
+    /// Removes every service location interface, for when the service stops.
+    ///
+    /// The process exiting would remove the adapters anyway, but not their DNS rules: those
+    /// would make the tunnels' domains unresolvable until the service starts again. Interfaces are
+    /// removed in parallel, as each can wait seconds for its DNS records to be deleted.
+    pub fn remove_interfaces(&mut self) {
+        std::thread::scope(|scope| {
+            for (ifname, mut wgapi) in self.wgapis.drain() {
+                scope.spawn(move || match wgapi.remove_interface() {
+                    Ok(()) => info!("Removed service location interface {ifname} during shutdown"),
+                    Err(err) => error!(
+                        "Failed to remove service location interface {ifname} during shutdown: \
+                        {err}"
+                    ),
+                });
+            }
+        });
+        self.connected_service_locations.clear();
     }
 
     pub fn disconnect_service_locations_by_instance(

@@ -15,6 +15,8 @@ use defguard_client_core::{
     mfa_config::{self, AuthorizeProof, MfaConfigError, MfaConfigSession, SetupProof},
     mfa_contract::MfaContract,
 };
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use defguard_client_device_attestation::{attest_device, AttestationOutcome};
 use defguard_client_fido2::{pin_policy, Assertion, Fido2Error, PinPolicy, PlatformContext};
 use defguard_client_posture::authorize_posture_session;
 #[cfg(not(target_os = "macos"))]
@@ -35,9 +37,13 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use struct_patch::Patch;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
+use tauri_plugin_opener::OpenerExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
+use crate::system_extension::{settings_url, vpn_extension_ready};
 use crate::{
     app_config::{AppConfig, AppConfigPatch},
     appstate::{AppState, Ceremony},
@@ -97,12 +103,41 @@ pub enum ConnectError {
         conflicts: Vec<ConflictingConnection>,
     },
     #[error("{message}")]
+    SystemExtensionDisabled { message: String },
+    #[error("{message}")]
+    DeviceBlocked { message: String },
+    #[error("{message}")]
     Other { message: String },
+}
+
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
+fn system_extension_disabled() -> ConnectError {
+    ConnectError::SystemExtensionDisabled {
+        message: "The Defguard network extension is not enabled in System Settings.".into(),
+    }
+}
+
+#[tauri::command]
+pub fn open_system_extension_settings(app: AppHandle) -> Result<(), Error> {
+    #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+    {
+        app.opener()
+            .open_url(settings_url(), None::<&str>)
+            .map_err(|err| Error::CommandError(err.to_string()))?;
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "macos_installer")))]
+    let _ = app;
+
+    Ok(())
 }
 
 impl From<Error> for ConnectError {
     fn from(error: Error) -> Self {
         match error {
+            Error::DeviceBlocked => Self::DeviceBlocked {
+                message: error.to_string(),
+            },
             Error::PostureCheckFailed(message) => Self::PostureCheckFailed { message },
             Error::ServiceUnavailable(message) => Self::ServiceUnavailable { message },
             Error::RouteConflict { ref conflicts, .. } => Self::RouteConflict {
@@ -125,7 +160,7 @@ impl From<sqlx::Error> for ConnectError {
 /// Serialize a structured error (e.g. `MfaError`, `EnrollmentError`) to JSON so
 /// the frontend can match on its tagged `type`, falling back to the Display
 /// string if serialization somehow fails.
-fn err_to_json<E: Serialize + fmt::Display>(e: E) -> String {
+pub(crate) fn err_to_json<E: Serialize + fmt::Display>(e: E) -> String {
     serde_json::to_string(&e).unwrap_or_else(|_| e.to_string())
 }
 
@@ -277,6 +312,7 @@ pub(crate) async fn connect_location(
         ))
         .into());
     }
+    Instance::ensure_device_not_blocked(&*DB_POOL, location.instance_id).await?;
     // MFA flows bring the tunnel up themselves, only posture-only locations resolve a PSK here
     let preshared_key = if location.posture_check_required {
         authorize_posture_session(&location).await?
@@ -295,6 +331,14 @@ pub async fn connect(
     handle: AppHandle,
 ) -> Result<(), ConnectError> {
     debug!("Received a command to connect to a {connection_type} with ID {location_id}");
+    #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+    {
+        if !vpn_extension_ready().await {
+            warn!("Refusing to connect: the VPN system extension is not enabled");
+            return Err(system_extension_disabled());
+        }
+    }
+
     if connection_type == ConnectionType::Location {
         if let Some(location) = Location::find_by_id(&*DB_POOL, location_id).await? {
             debug!(
@@ -327,8 +371,16 @@ pub async fn connect(
     Ok(())
 }
 
+/// Checks run before starting MFA, which reaches `connect` only after the user authenticates.
 #[tauri::command(async)]
-pub async fn check_route_conflict(location_id: Id) -> Result<(), ConnectError> {
+pub async fn check_can_connect(location_id: Id) -> Result<(), ConnectError> {
+    #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+    {
+        if !vpn_extension_ready().await {
+            return Err(system_extension_disabled());
+        }
+    }
+
     let location = Location::find_by_id(&*DB_POOL, location_id)
         .await?
         .ok_or(Error::NotFound)?;
@@ -572,6 +624,59 @@ async fn refresh_instance_config(instance_id: Id, handle: &AppHandle) -> Result<
     Ok(())
 }
 
+/// What an MFA configuration step learned about the account's configured methods.
+enum MfaMethodsChange<'a> {
+    /// The full report from an MFA configuration session.
+    Session(&'a [LocationMfaMethod]),
+    /// A factor the account now holds.
+    Added(LocationMfaMethod),
+}
+
+/// Best effort: a failure is logged and never fails the MFA configuration step.
+async fn save_mfa_configured_methods(
+    instance_id: Id,
+    change: MfaMethodsChange<'_>,
+    handle: &AppHandle,
+) {
+    match update_mfa_configured_methods(instance_id, change).await {
+        Ok(true) => {
+            reload_tray_menu(handle).await;
+            if let Err(err) = handle.emit(EventKey::InstanceUpdate.into(), ()) {
+                warn!("Failed to emit instance-update event: {err}");
+            }
+        }
+        Ok(false) => {}
+        Err(err) => {
+            warn!("Failed to save configured MFA methods for instance {instance_id}: {err}");
+        }
+    }
+}
+
+async fn update_mfa_configured_methods(
+    instance_id: Id,
+    change: MfaMethodsChange<'_>,
+) -> Result<bool, Error> {
+    // IMMEDIATE takes the write lock before the read, so a poll cannot commit in between.
+    let mut transaction = DB_POOL.begin_with("BEGIN IMMEDIATE").await?;
+    let mut instance = Instance::find_by_id(&mut *transaction, instance_id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let changed = match change {
+        MfaMethodsChange::Session(methods) => instance.merge_mfa_configured_methods(methods),
+        MfaMethodsChange::Added(method) => instance.add_mfa_configured_method(method),
+    };
+    if changed {
+        Instance::update_mfa_configured_methods(
+            &mut *transaction,
+            instance_id,
+            instance.mfa_configured_methods.as_ref(),
+        )
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(changed)
+}
+
 #[derive(Serialize)]
 pub struct SaveDeviceConfigResponse {
     locations: Vec<Location<Id>>,
@@ -592,13 +697,10 @@ fn clear_provisioning_after_instance_save(handle: &AppHandle, saved_instance_uui
         Err(_) => warn!("Failed to clear in-memory provisioning config"),
     }
 
-    let mut provisioning_instance_id =
-        if let Ok(provisioning_instance_id) = app_state.provisioning_instance_id.lock() {
-            provisioning_instance_id
-        } else {
-            warn!("Failed to check provisioning instance id");
-            return;
-        };
+    let Ok(mut provisioning_instance_id) = app_state.provisioning_instance_id.lock() else {
+        warn!("Failed to check provisioning instance ID");
+        return;
+    };
     if provisioning_instance_id.as_deref() == Some(saved_instance_uuid) {
         match handle.path().app_data_dir() {
             Ok(app_data_dir) => {
@@ -751,6 +853,7 @@ pub(crate) async fn build_instance_info(
     let keys = WireguardKeys::find_by_instance_id(&*DB_POOL, instance.id)
         .await?
         .ok_or(Error::NotFound)?;
+    let device_verification_available = instance.enterprise_enabled && instance.token.is_some();
     Ok(InstanceInfo {
         id: instance.id,
         uuid: instance.uuid,
@@ -768,6 +871,8 @@ pub(crate) async fn build_instance_info(
         mfa_capabilities: instance.mfa_capabilities.map(|json| json.0),
         smtp_configured: instance.smtp_configured,
         openid_available: instance.openid_available,
+        device_status: instance.device_status,
+        device_verification_available,
     })
 }
 
@@ -844,6 +949,7 @@ pub(crate) fn build_location_info(
     connected_location_ids: &[Id],
     auto_connect_context: &AutoConnectContext,
 ) -> LocationInfo {
+    let mfa_steps = location.effective_mfa_steps();
     let auto_connect_blocked = auto_connect_context.block(&location);
     if location.auto_connect && auto_connect_blocked.is_some() {
         warn!("Location {location} is set to auto-connect while it can't, showing it as off");
@@ -865,7 +971,7 @@ pub(crate) fn build_location_info(
         location_mfa_mode: location.location_mfa_mode,
         posture_check_required: location.posture_check_required,
         mfa_method: location.mfa_method,
-        mfa_steps: location.mfa_steps.0,
+        mfa_steps,
         mfa_step_plan: location.mfa_step_plan.0,
     }
 }
@@ -962,6 +1068,11 @@ pub async fn update_instance(
     trace!("Processing following response:\n {response:#?}");
     if let Some(mut instance) = Instance::find_by_id(&*DB_POOL, instance_id).await? {
         debug!("The instance with id {instance_id} to update was found: {instance}");
+        // Core deleted the previous token when it issued this one, so it must be kept even if
+        // the rest of the update fails.
+        if let Some(token) = response.token.as_deref() {
+            Instance::update_token(&*DB_POOL, instance_id, token).await?;
+        }
         instance.mfa_contract = response
             .instance
             .as_ref()
@@ -1884,16 +1995,13 @@ pub async fn enrollment_create_device(
         pubkey,
         private_key,
         |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         |instance_id, core_device_id| async move {
-            defguard_client_device_attestation::attest_device(
-                &session,
-                &DB_POOL,
-                instance_id,
-                core_device_id,
-                DAEMON_CLIENT.clone(),
-            )
-            .await
+            #[cfg(not(target_os = "macos"))]
+            let backend = DAEMON_CLIENT.clone();
+            #[cfg(target_os = "macos")]
+            let backend = defguard_client_device_attestation::IdentityBackend::AppAttest;
+            attest_device(&session, &DB_POOL, instance_id, core_device_id, backend).await
         },
     )
     .await
@@ -1906,8 +2014,8 @@ async fn register_and_save_device<'a>(
     pubkey: String,
     private_key: String,
     apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
-    #[cfg(target_os = "linux")]
-    attest: impl AsyncFnOnce(Id, Id) -> defguard_client_device_attestation::AttestationOutcome,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
 ) -> Result<(), String> {
     let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await
@@ -1936,7 +2044,7 @@ async fn register_and_save_device<'a>(
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let core_device_id = config.device.as_ref().and_then(|device| {
         if device.pubkey != pubkey {
             warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
@@ -1960,22 +2068,18 @@ async fn register_and_save_device<'a>(
     .map_err(|error| error.to_string())?;
     info!("Enrolled device \"{name}\" as local instance {instance_id}");
 
-    // The SQLite transaction is committed before any TPM or remote attestation operation.
+    // The SQLite transaction is committed before any identity or remote attestation operation.
     // A failed attestation leaves the saved WireGuard configuration usable.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let Some(core_device_id) = core_device_id {
         attest(instance_id, core_device_id).await;
     } else {
         debug!(
-            "Skipping attestation for local instance {} without a matching Core device",
-            instance_id
+            "Skipping attestation for local instance {instance_id} without a matching Core device"
         );
     }
-    #[cfg(not(target_os = "linux"))]
-    debug!(
-        "Skipping attestation for local instance {}: unsupported platform",
-        instance_id
-    );
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    debug!("Skipping attestation for local instance {instance_id}: unsupported platform");
     Ok(())
 }
 
@@ -2028,7 +2132,7 @@ pub async fn enrollment_network_info(
     pubkey: String,
     state: State<'_, AppState>,
 ) -> Result<DeviceConfigResponse, String> {
-    debug!("Fetching network info");
+    info!("Fetching network info");
     let session = get_enrollment_session(&state, &session_id)?;
     enrollment::enrollment_network_info(session, pubkey)
         .await
@@ -3010,6 +3114,7 @@ fn get_mfa_config_session(state: &AppState, session_id: &str) -> Result<MfaConfi
 pub async fn mfa_config_start(
     instance_id: Id,
     state: State<'_, AppState>,
+    handle: AppHandle,
 ) -> Result<MfaConfigStartResult, String> {
     debug!("Starting MFA configuration for instance {instance_id}");
     let instance = Instance::find_by_id(&*DB_POOL, instance_id)
@@ -3044,16 +3149,24 @@ pub async fn mfa_config_start(
         .into_iter()
         .map(LocationMfaMethod::from)
         .collect();
-    let configured_methods = mfa_config::session_methods(&response)
+    let configured_methods: Vec<_> = mfa_config::session_methods(&response)
         .into_iter()
         .map(LocationMfaMethod::from)
         .collect();
+    save_mfa_configured_methods(
+        instance_id,
+        MfaMethodsChange::Session(&configured_methods),
+        &handle,
+    )
+    .await;
+
     let session = MfaConfigSession {
         instance_id,
         proxy_url,
         session_token: response.session_token,
         deadline_timestamp: response.deadline_timestamp,
         capabilities,
+        email_fallback: response.email_fallback,
     };
 
     let session_uuid = Uuid::new_v4();
@@ -3095,6 +3208,7 @@ pub async fn mfa_config_authorize(
     method: String,
     code: String,
     state: State<'_, AppState>,
+    handle: AppHandle,
 ) -> Result<MfaConfigAuthorizeResponse, String> {
     debug!("Authorizing MFA configuration session");
     let method = parse_mfa_method(&method)?;
@@ -3110,6 +3224,14 @@ pub async fn mfa_config_authorize(
     .map_err(err_to_json)?;
 
     extend_mfa_config_session(&state, uid, &response);
+    if session.email_fallback && method == MfaMethod::Email {
+        save_mfa_configured_methods(
+            session.instance_id,
+            MfaMethodsChange::Added(LocationMfaMethod::Email),
+            &handle,
+        )
+        .await;
+    }
     info!("Authorized MFA configuration session");
     Ok(response)
 }
@@ -3300,6 +3422,13 @@ pub async fn mfa_config_setup_finish(
     .await
     .map_err(err_to_json)?;
 
+    save_mfa_configured_methods(
+        session.instance_id,
+        MfaMethodsChange::Added(method.into()),
+        &handle,
+    )
+    .await;
+
     // Best effort, a stale `configured` flag must not cost the user their recovery codes.
     if let Err(err) = refresh_instance_config(session.instance_id, &handle).await {
         warn!(
@@ -3410,6 +3539,13 @@ pub async fn mfa_config_setup_fido2(
         warn!("Security key was registered before the cancellation arrived");
     }
 
+    save_mfa_configured_methods(
+        session.instance_id,
+        MfaMethodsChange::Added(LocationMfaMethod::Fido2),
+        &handle,
+    )
+    .await;
+
     // Best effort, a stale `configured` flag must not cost the user their recovery codes.
     if let Err(err) = refresh_instance_config(session.instance_id, &handle).await {
         warn!(
@@ -3498,6 +3634,39 @@ mod tests {
     fn test_fido2_requires_multi_step_contract() {
         assert!(ensure_fido2_supported(MfaContract::Legacy).is_err());
         assert!(ensure_fido2_supported(MfaContract::MultiStep).is_ok());
+    }
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_build_location_info_uses_effective_mfa_steps(pool: sqlx::SqlitePool) {
+        let location = Location {
+            id: 1,
+            instance_id: 2,
+            network_id: 3,
+            name: "loc".into(),
+            address: "10.0.0.2/24".into(),
+            pubkey: "pk".into(),
+            endpoint: "1.2.3.4:51820".into(),
+            allowed_ips: "0.0.0.0/0".into(),
+            dns: None,
+            route_all_traffic: false,
+            keepalive_interval: 25,
+            location_mfa_mode: LocationMfaMode::Internal,
+            service_location_mode: crate::database::models::location::ServiceLocationMode::Disabled,
+            mfa_method: Some(LocationMfaMethod::Totp),
+            posture_check_required: false,
+            mfa_steps: Default::default(),
+            mfa_step_plan: Default::default(),
+            client_mtu: None,
+            auto_connect: false,
+        };
+
+        assert!(location.mfa_steps.0.is_empty());
+        let mut connection = pool.acquire().await.unwrap();
+        let auto_connect_context = AutoConnectContext::load(&mut connection).await.unwrap();
+        let info = build_location_info(location, &[], &auto_connect_context);
+        let expected = defguard_client_core::database::models::location::legacy_mfa_steps(
+            LocationMfaMode::Internal,
+        );
+        assert_eq!(info.mfa_steps, expected);
     }
 
     fn mock_url(server: &MockServer) -> Url {
@@ -4129,6 +4298,7 @@ mod tests {
             session_token: "session-token".into(),
             deadline_timestamp,
             capabilities: MfaCapabilities::default(),
+            email_fallback: false,
         }
     }
 
@@ -4278,5 +4448,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 mod enrollment_tests;

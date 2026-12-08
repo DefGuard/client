@@ -35,14 +35,14 @@ pub(in super::super) fn attest(
         .map_err(|_| DeviceIdentityError::InvalidChallenge)?;
     let encrypted_secret = Tpm2bEncryptedSecret::try_from(challenge.encrypted_secret.as_slice())
         .map_err(|_| DeviceIdentityError::InvalidChallenge)?;
-    let srk_template = keys::decode_public(&identity.srk_template)?;
     let ek_template = ek::decode_stored_template(&identity.ek.template)?;
     let mut transport = tbs::TbsTransport::open()?;
-    raw_capabilities::read_properties(&mut transport)?.check_hierarchy_auth()?;
+    // Reusing a persistent SRK does not authorize recreation of the EK.
+    raw_capabilities::read_properties(&mut transport)?.require_empty_endorsement_auth()?;
 
     let (activation_secret, evidence) = keys::with_key_under_srk(
         &mut transport,
-        srk_template,
+        &identity.storage_parent,
         &identity.ak,
         |transport, srk, ak| {
             let activation_secret = with_primary(

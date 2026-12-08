@@ -7,10 +7,7 @@ use std::{
 
 use chrono::{Duration, NaiveDateTime, Utc};
 use database::models::{
-    location::{
-        infer_mfa_method, legacy_mfa_steps, Location, LocationMfaMode, LocationMfaStep,
-        ServiceLocationMode,
-    },
+    location::{infer_mfa_method, Location, LocationMfaMode, LocationMfaStep, ServiceLocationMode},
     Id,
 };
 use defguard_client_proto::defguard::client_types::DeviceConfig;
@@ -65,7 +62,7 @@ pub fn set_perms(path: &std::path::Path) {
 }
 
 /// Location type used in commands to check if we use tunnel or location
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum ConnectionType {
     Tunnel,
     Location,
@@ -132,11 +129,6 @@ pub struct CommonConnectionInfo {
 pub const DEFAULT_ROUTE_IPV4: &str = "0.0.0.0/0";
 pub const DEFAULT_ROUTE_IPV6: &str = "::/0";
 
-#[must_use]
-pub fn is_default_route(network: &IpAddrMask) -> bool {
-    network.cidr == 0
-}
-
 /// Skips entries that fail to parse
 #[must_use]
 pub fn routed_networks(
@@ -163,7 +155,7 @@ pub fn networks_conflict(a: &IpAddrMask, b: &IpAddrMask) -> bool {
     if a.address.is_ipv4() != b.address.is_ipv4() {
         return false;
     }
-    if is_default_route(a) || is_default_route(b) {
+    if a.is_default_route() || b.is_default_route() {
         return a.cidr == b.cidr;
     }
     let cidr = a.cidr.min(b.cidr);
@@ -221,7 +213,7 @@ pub fn into_location(dev_config: DeviceConfig, instance_id: Id) -> Location<NoId
         None => SLocationMode::Disabled,
     };
 
-    Location {
+    let mut location = Location {
         id: NoId,
         instance_id,
         network_id: dev_config.network_id,
@@ -237,19 +229,21 @@ pub fn into_location(dev_config: DeviceConfig, instance_id: Id) -> Location<NoId
         service_location_mode,
         mfa_method: infer_mfa_method(location_mfa_mode, None),
         posture_check_required: dev_config.posture_check_required.unwrap_or_default(),
-        mfa_steps: Json(if dev_config.steps.is_empty() {
-            legacy_mfa_steps(location_mfa_mode)
-        } else {
+        mfa_steps: Json(
             dev_config
                 .steps
                 .into_iter()
                 .map(LocationMfaStep::from)
-                .collect::<Vec<_>>()
-        }),
+                .collect::<Vec<_>>(),
+        ),
         mfa_step_plan: Json::default(),
         client_mtu: dev_config.mtu,
         auto_connect: false,
+    };
+    if location.mfa_steps.0.is_empty() {
+        location.mfa_steps = Json(location.effective_mfa_steps());
     }
+    location
 }
 
 #[cfg(test)]

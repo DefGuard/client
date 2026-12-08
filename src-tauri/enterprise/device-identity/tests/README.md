@@ -55,11 +55,14 @@ Creation assumes empty Owner and Endorsement authorization. It creates a
 transient EK using a default tss-esapi profile, preferring ECC P-256 when its NV
 certificate is present, otherwise RSA-2048 when its certificate is present. Without
 either certificate it uses ECC P-256 and returns an empty certificate list. Other NV
-read errors are propagated. A certificate whose public key differs from the default
+read errors are propagated unless they indicate an unreadable index. A certificate whose public key differs from the default
 EK is unsupported. Manufacturer-specific templates and nonces are not handled.
 
-Only the EK certificate from NV is currently returned. The backend does not fetch CA
-certificates or contact manufacturer services.
+Like Windows, Linux only attempts certificate NV reads when the index advertises
+`AUTHREAD` and `NO_DA`, so an incorrect empty index authorization does not increase
+the TPM dictionary-attack counter. An unreadable issuer index leaves only the EK
+certificate. It does not fetch CA certificates or contact manufacturer
+services.
 
 `swtpm` is the preferred fixture. The backend reads `TSS2_TCTI`, defaulting
 to `device:/dev/tpmrm0`. To select an emulator:
@@ -68,8 +71,14 @@ to `device:/dev/tpmrm0`. To select an emulator:
 export TSS2_TCTI='swtpm:host=127.0.0.1,port=2321'
 ```
 
-This test suite does not start an emulator, provision a persistent EK handle, or
-configure OS permissions. These are responsibilities of the runner and backend.
+The general hardware tests do not start an emulator, provision a persistent EK
+handle, or configure OS permissions. The Linux EK chain contract test starts its
+own isolated `swtpm` and does not use a physical TPM. With `swtpm`, its TSS2 TCTI
+module and the OpenSSL CLI installed, run:
+
+```sh
+cargo test -p defguard-client-device-identity --test linux_ek_chain --locked -- --ignored
+```
 
 The Linux key-creation test reloads both keys in new TPM contexts using only the
 returned blobs and SRK input template, checks their profiles, and uses empty
@@ -85,7 +94,28 @@ The backend uses Windows TPM Base Services (TBS) and assumes empty Owner and
 Endorsement authorization. It selects an EK certificate in this order: ECC P-256
 from TPM NV, ECC P-256 from the Windows cache, RSA-2048 from NV, then RSA-2048
 from the Windows cache. If none is available it uses ECC P-256 without a
-certificate. The selected certificate must match the EK public key.
+certificate. The selected certificate must match the EK public key. Optional
+issuer candidates come only from the TCG NV chain range, regardless of where the
+leaf was found. As on Linux, only indices with `AUTHREAD` and `NO_DA` are read
+using empty index authorization. Both apply the same collection limits and fallback.
+
+The Windows EK chain test uses a mock TPM transport and does not require hardware.
+It checks that the backend joins the issuer fragments from the TCG NV range and
+keeps the EK certificate when a fragment is unreadable. It runs with the regular
+Windows test suite. To run it on its own:
+
+```powershell
+cargo test -p defguard-client-device-identity --lib --locked test_collects_nv_issuers_across_pages_and_index_boundaries
+```
+
+On a provisioned Windows 11 machine with `ownerAuthSet`, use the installed
+Defguard service to enroll without prompting or changing the TPM configuration.
+Confirm that Core reports the device as attested. Restart Windows and verify
+that the service can use the same enrolled identity for a possession proof.
+This path requires a usable RSA/SHA-256 storage parent at `0x81000001` and
+empty Endorsement hierarchy authorization. It does not create or replace the
+persistent parent. An existing identity with a transient SRK template keeps
+using that template.
 
 From `src-tauri`, run the hardware tests in an elevated PowerShell:
 

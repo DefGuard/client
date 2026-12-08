@@ -244,7 +244,7 @@ async fn test_mfa_start_rejects_unimplemented_possession_challenge() {
         .await;
     let result = super::mfa_start(MfaContract::MultiStep, mock_url(&server), start_request()).await;
     assert!(
-        matches!(result, Err(MfaError::Other { message }) if message.contains("possession challenges are not supported"))
+        matches!(result, Err(MfaError::Other { message }) if message.contains("requires a device identity proof"))
     );
     server.verify().await;
 }

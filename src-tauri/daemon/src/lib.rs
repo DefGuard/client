@@ -4,6 +4,8 @@ mod device_identity;
 pub mod error;
 pub mod utils;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod ipv6_block;
 #[cfg(windows)]
 pub mod named_pipe;
 #[cfg(windows)]

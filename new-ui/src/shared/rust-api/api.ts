@@ -9,6 +9,8 @@ import type {
   Connection,
   ConnectionArgs,
   CreateDeviceResponse,
+  DeviceVerificationCode,
+  DeviceVerificationInfo,
   EnrollmentStartResult,
   InitiateConfigureFactorScreenArgs,
   InstanceInfo,
@@ -71,8 +73,11 @@ const setLocationAutoConnect = (args: SetLocationAutoConnectArgs): Promise<void>
 const connect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Connect, args);
 
-const checkRouteConflict = (locationId: number): Promise<void> =>
-  invoke(TauriCommand.CheckRouteConflict, { locationId });
+const checkCanConnect = (locationId: number): Promise<void> =>
+  invoke(TauriCommand.CheckCanConnect, { locationId });
+
+const openSystemExtensionSettings = (): Promise<void> =>
+  invoke(TauriCommand.OpenSystemExtensionSettings);
 
 const disconnect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Disconnect, args);
@@ -351,6 +356,15 @@ const mfaConfigSetupFido2 = (
 const mfaConfigCancel = (sessionId: string): Promise<void> =>
   invoke(TauriCommand.MfaConfigCancel, { sessionId });
 
+const startDeviceVerification = (instanceId: number): Promise<DeviceVerificationInfo> =>
+  invoke(TauriCommand.StartDeviceVerification, { instanceId });
+
+const getDeviceVerificationCode = (instanceId: number): Promise<DeviceVerificationCode> =>
+  invoke(TauriCommand.GetDeviceVerificationCode, { instanceId });
+
+const cancelDeviceVerification = (instanceId: number): Promise<void> =>
+  invoke(TauriCommand.CancelDeviceVerification, { instanceId });
+
 export const api = {
   closeWelcomeWindow,
   // Instances
@@ -367,7 +381,8 @@ export const api = {
   setLocationAutoConnect,
   // Connections
   connect,
-  checkRouteConflict,
+  checkCanConnect,
+  openSystemExtensionSettings,
   disconnect,
   getLastConnection,
   getConnectionHistory,
@@ -435,4 +450,7 @@ export const api = {
   mfaConfigSetupFinish,
   mfaConfigSetupFido2,
   mfaConfigCancel,
+  startDeviceVerification,
+  getDeviceVerificationCode,
+  cancelDeviceVerification,
 };

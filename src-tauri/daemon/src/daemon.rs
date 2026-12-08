@@ -31,6 +31,8 @@ use defguard_client_service_locations::reconciler::{run_reconciler, ReconcileSig
 use defguard_client_service_locations::ServiceLocationError;
 #[cfg(any(windows, target_os = "linux"))]
 use defguard_client_service_locations::{validate_instance_id, ServiceLocationManager};
+#[cfg(target_os = "linux")]
+use defguard_wireguard_rs::net::IpAddrMask;
 #[cfg(not(target_os = "macos"))]
 use defguard_wireguard_rs::Kernel;
 #[cfg(target_os = "macos")]
@@ -59,6 +61,10 @@ use tonic::{
 use tracing::warn;
 use tracing::{debug, error, info, info_span, Instrument};
 
+#[cfg(target_os = "linux")]
+use crate::ipv6_block::recover_stale_route;
+#[cfg(any(windows, target_os = "linux"))]
+use crate::ipv6_block::Ipv6Block;
 #[cfg(windows)]
 use crate::named_pipe::{get_named_pipe_server_stream, PIPE_NAME};
 use crate::{config::Config, device_identity::DeviceIdentityService, VERSION};
@@ -75,6 +81,41 @@ pub(super) const DAEMON_SOCKET_GROUP: &str = "defguard";
 /// On Linux nothing wakes it, so this is the only trigger and sets the worst-case recovery time.
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) const SERVICE_LOCATION_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
+
+#[cfg(target_os = "linux")]
+fn should_block_ipv6<'a>(
+    allowed_ips: impl IntoIterator<Item = &'a IpAddrMask>,
+    addresses: &[IpAddrMask],
+) -> bool {
+    !addresses.iter().any(|address| address.address.is_ipv6())
+        && allowed_ips.into_iter().any(is_ipv6_default)
+}
+
+#[cfg(target_os = "linux")]
+fn is_ipv6_default(ip: &IpAddrMask) -> bool {
+    ip.address.is_ipv6() && ip.address.is_unspecified() && ip.cidr == 0
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq)]
+enum Ipv6BlockChange {
+    Keep,
+    ReturnRouteToTunnel,
+    Replace,
+    Remove,
+}
+
+/// Keep or replace the reject route while the interface's fwmark rule can still select its table.
+/// Deleting it first can let IPv6 fall through to the main table.
+#[cfg(target_os = "linux")]
+fn ipv6_block_change(block_fwmark: Option<u32>, fwmark: u32, block_ipv6: bool) -> Ipv6BlockChange {
+    match (block_fwmark == Some(fwmark), block_ipv6) {
+        (true, true) => Ipv6BlockChange::Keep,
+        (true, false) => Ipv6BlockChange::ReturnRouteToTunnel,
+        (false, true) => Ipv6BlockChange::Replace,
+        (false, false) => Ipv6BlockChange::Remove,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
@@ -108,6 +149,8 @@ pub(crate) struct DaemonService {
     stats_period: Duration,
     stat_tasks: Arc<Mutex<HashMap<IfName, JoinHandle<()>>>>,
     #[cfg(any(windows, target_os = "linux"))]
+    ipv6_blocks: Arc<Mutex<HashMap<IfName, Ipv6Block>>>,
+    #[cfg(any(windows, target_os = "linux"))]
     service_location_manager: Arc<RwLock<ServiceLocationManager>>,
 }
 
@@ -125,12 +168,93 @@ impl DaemonService {
             stats_period: Duration::from_secs(config.stats_period),
             stat_tasks: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(any(windows, target_os = "linux"))]
+            ipv6_blocks: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(any(windows, target_os = "linux"))]
             service_location_manager,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn configure_ipv6_block(&self, ifname: &str, config: &InterfaceConfiguration, wgapi: &WG) {
+        let mut blocks = match self.ipv6_blocks.lock() {
+            Ok(blocks) => blocks,
+            Err(err) => {
+                error!("Failed to lock IPv6 blocks for interface {ifname}: {err}");
+                return;
+            }
+        };
+        let block_ipv6 = should_block_ipv6(
+            config.peers.iter().flat_map(|peer| &peer.allowed_ips),
+            &config.addresses,
+        );
+        let recover_route = !block_ipv6
+            && !blocks.contains_key(ifname)
+            && config
+                .addresses
+                .iter()
+                .any(|address| address.address.is_ipv6())
+            && config
+                .peers
+                .iter()
+                .flat_map(|peer| &peer.allowed_ips)
+                .any(is_ipv6_default);
+        if !block_ipv6 && !blocks.contains_key(ifname) && !recover_route {
+            return;
+        }
+        // Without the fwmark it is unknown which table an existing block protects, so keep it.
+        let fwmark = match wgapi.read_interface_data() {
+            Ok(host) => host.fwmark.filter(|fwmark| *fwmark != 0),
+            Err(err) => {
+                error!("Failed to read WireGuard data for interface {ifname}: {err}");
+                return;
+            }
+        };
+        let Some(fwmark) = fwmark else {
+            if block_ipv6 {
+                warn!(
+                    "Cannot block IPv6 on interface {ifname}: WireGuard fwmark is missing or zero"
+                );
+            }
+            return;
+        };
+
+        if recover_route {
+            if let Err(err) = recover_stale_route(fwmark, ifname) {
+                error!("Failed to recover IPv6 route for interface {ifname}: {err}");
+            }
+            return;
+        }
+        let block = blocks.remove(ifname);
+        match ipv6_block_change(block.as_ref().map(Ipv6Block::fwmark), fwmark, block_ipv6) {
+            Ipv6BlockChange::Keep => {
+                if let Some(block) = block {
+                    blocks.insert(ifname.to_owned(), block);
+                }
+            }
+            Ipv6BlockChange::ReturnRouteToTunnel => {
+                if let Some(block) = block {
+                    if let Err((block, err)) = block.into_tunnel_route(ifname) {
+                        error!("Failed to route IPv6 into interface {ifname}: {err}");
+                        blocks.insert(ifname.to_owned(), block);
+                    }
+                }
+            }
+            Ipv6BlockChange::Replace => {
+                drop(block);
+                match Ipv6Block::new(fwmark) {
+                    Ok(block) => {
+                        blocks.insert(ifname.to_owned(), block);
+                        debug!("Blocked IPv6 connections for interface {ifname}");
+                    }
+                    Err(err) => error!("Failed to block IPv6 on interface {ifname}: {err}"),
+                }
+            }
+            Ipv6BlockChange::Remove => drop(block),
         }
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 impl DaemonService {
     fn stop_stat_tasks(&self) {
         match self.stat_tasks.lock() {
@@ -143,24 +267,56 @@ impl DaemonService {
         }
     }
 
+    /// Removes every interface, the service locations' included, in parallel: removing one can
+    /// wait seconds for its DNS records to be deleted, and shutdown only allows so much time.
     fn remove_interfaces(&self) {
-        match self.wgapis.write() {
-            Ok(mut wgapis) => {
-                for (ifname, wgapi) in wgapis.drain() {
-                    match wgapi.remove_interface() {
-                        Ok(()) => info!("Removed WireGuard interface {ifname} during shutdown"),
-                        Err(err) => error!(
-                            "Failed to remove WireGuard interface {ifname} during shutdown: {err}"
-                        ),
-                    }
-                }
+        let wgapis = match self.wgapis.write() {
+            Ok(mut wgapis) => wgapis.drain().collect::<Vec<_>>(),
+            Err(err) => {
+                error!("Failed to lock WireGuard interfaces during shutdown: {err}");
+                Vec::new()
             }
-            Err(err) => error!("Failed to lock WireGuard interfaces during shutdown: {err}"),
-        }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| match self.service_location_manager.write() {
+                Ok(mut manager) => manager.remove_interfaces(),
+                Err(err) => {
+                    error!("Failed to lock service location manager during shutdown: {err}");
+                }
+            });
+            // `WGApi::remove_interface` takes `&mut self` under Windows.
+            #[cfg_attr(not(windows), allow(unused_mut))]
+            for (ifname, mut wgapi) in wgapis {
+                scope.spawn(move || match wgapi.remove_interface() {
+                    Ok(()) => {
+                        info!("Removed WireGuard interface {ifname} during shutdown");
+                        match self.ipv6_blocks.lock() {
+                            Ok(mut blocks) => {
+                                blocks.remove(&ifname);
+                            }
+                            Err(err) => {
+                                error!("Failed to lock IPv6 blocks for interface {ifname}: {err}");
+                            }
+                        }
+                    }
+                    Err(err) => error!(
+                        "Failed to remove WireGuard interface {ifname} during shutdown: {err}"
+                    ),
+                });
+            }
+        });
 
-        match self.service_location_manager.write() {
-            Ok(mut manager) => manager.remove_interfaces(),
-            Err(err) => error!("Failed to lock service location manager during shutdown: {err}"),
+        #[cfg(target_os = "linux")]
+        {
+            let mut blocks = self
+                .ipv6_blocks
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            for (ifname, block) in blocks.drain() {
+                error!("Retaining IPv6 unreachable route for {ifname}: interface teardown was not confirmed");
+                // Skip Drop because a surviving fwmark rule could still select this table.
+                std::mem::forget(block);
+            }
         }
     }
 }
@@ -413,6 +569,24 @@ impl DesktopDaemonService for DaemonService {
             }
         }
 
+        // Windows has no reject route, and the gateway drops link-local IPv6 from a tunnel
+        // without an IPv6 address, so connections hang until the SYN retries run out.
+        #[cfg(windows)]
+        if let Ok(mut blocks) = self.ipv6_blocks.lock() {
+            blocks.remove(&ifname);
+            if !config.addresses.iter().any(|addr| addr.address.is_ipv6()) {
+                match Ipv6Block::new(&ifname) {
+                    Ok(block) => {
+                        blocks.insert(ifname.clone(), block);
+                        debug!("Blocked IPv6 connections through interface {ifname}");
+                    }
+                    Err(err) => error!("Failed to block IPv6 on interface {ifname}: {err}"),
+                }
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        self.configure_ipv6_block(&ifname, &config, wgapi);
         debug!("Finished creating a new interface {ifname}");
         Ok(Response::new(()))
     }
@@ -468,6 +642,15 @@ impl DesktopDaemonService for DaemonService {
             Status::new(Code::Internal, msg)
         })?;
 
+        // On Linux the unreachable route must outlive the interface's fwmark rules, or IPv6
+        // falls through to the main table while the interface is being removed.
+        #[cfg(any(windows, target_os = "linux"))]
+        match self.ipv6_blocks.lock() {
+            Ok(mut blocks) => {
+                blocks.remove(&ifname);
+            }
+            Err(err) => error!("Failed to lock IPv6 blocks for interface {ifname}: {err}"),
+        }
         debug!("Finished removing interface {ifname}");
         Ok(Response::new(()))
     }
@@ -798,25 +981,67 @@ pub async fn run_server(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long a stopping daemon waits for in-flight requests before tearing interfaces down anyway.
+#[cfg(windows)]
+const SERVER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Serves the daemon until `shutdown` resolves, then removes every interface it brought up.
+///
+/// A WireGuard adapter disappears with this process, but its DNS (NRPT) rules don't: left in
+/// place they make the tunnel's domains unresolvable, possibly including the VPN endpoint itself.
 #[cfg(windows)]
 pub(crate) async fn run_server(
     config: Config,
     service_location_manager: Arc<RwLock<ServiceLocationManager>>,
+    shutdown: tokio::sync::oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     debug!("Starting Defguard interface management daemon");
 
     let stream = get_named_pipe_server_stream();
-    let daemon_service = DaemonService::new(&config, service_location_manager);
+    let daemon_service = Arc::new(DaemonService::new(&config, service_location_manager));
 
     info!("Defguard daemon version {VERSION} started, listening on named pipe {PIPE_NAME}");
     debug!("Defguard daemon configuration: {config:?}");
 
-    Server::builder()
+    let (drain_tx, drain_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = Server::builder()
         .trace_fn(|_| tracing::info_span!("defguard_client_service"))
-        .add_service(DesktopDaemonServiceServer::new(daemon_service))
-        .serve_with_incoming(stream)
-        .await?;
+        .add_service(DesktopDaemonServiceServer::from_arc(Arc::clone(
+            &daemon_service,
+        )))
+        .serve_with_incoming_shutdown(stream, async {
+            let _ = drain_rx.await;
+        });
+    tokio::pin!(server);
 
+    let result = tokio::select! {
+        result = &mut server => result,
+        // A dropped sender also stops the server: nothing is left to keep it running.
+        _ = shutdown => {
+            info!("Stopping Defguard daemon");
+            // Statistics streams would otherwise hold up the graceful shutdown.
+            daemon_service.stop_stat_tasks();
+            let _ = drain_tx.send(());
+            match tokio::time::timeout(SERVER_DRAIN_TIMEOUT, &mut server).await {
+                Ok(result) => result,
+                Err(_) => {
+                    error!(
+                        "Requests still running after {SERVER_DRAIN_TIMEOUT:?}, removing \
+                        interfaces anyway"
+                    );
+                    Ok(())
+                }
+            }
+        }
+    };
+
+    // Also after the server failing on its own, as the service restarts right after.
+    let service = Arc::clone(&daemon_service);
+    if let Err(err) = tokio::task::spawn_blocking(move || service.remove_interfaces()).await {
+        error!("Failed to remove interfaces during shutdown: {err}");
+    }
+
+    result?;
     Ok(())
 }
 
@@ -852,5 +1077,241 @@ mod tests {
                 None
             );
         }
+    }
+
+    use std::{
+        net::{IpAddr, Ipv4Addr, Ipv6Addr},
+        process::Command,
+    };
+
+    use defguard_wireguard_rs::net::IpAddrMask;
+
+    use super::{ipv6_block_change, should_block_ipv6, Ipv6BlockChange};
+
+    #[test]
+    #[ignore = "run only in a disposable network namespace with NET_ADMIN"]
+    fn test_recovers_stale_ipv6_block_after_restart() {
+        let namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
+        if let Some(parent_namespace) = std::env::var_os("DEFGUARD_IPV6_TEST_NAMESPACE") {
+            assert_ne!(
+                namespace.as_os_str(),
+                parent_namespace,
+                "network namespace did not change"
+            );
+        } else {
+            let status = Command::new("unshare")
+                .args(["-Urn"])
+                .arg(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "daemon::tests::test_recovers_stale_ipv6_block_after_restart",
+                ])
+                .env("DEFGUARD_IPV6_TEST_NAMESPACE", &namespace)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        fn run(program: &str, args: &[&str]) -> String {
+            let output = Command::new(program).args(args).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        }
+
+        run("ip", &["link", "add", "wgrecover", "type", "wireguard"]);
+        run("wg", &["set", "wgrecover", "fwmark", "51820"]);
+        run("ip", &["link", "set", "wgrecover", "up"]);
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "add",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "77",
+            ],
+        );
+        let service = DaemonService::default();
+        let wgapi = setup_wgapi("wgrecover").unwrap();
+        let mut config = InterfaceConfiguration {
+            name: "wgrecover".into(),
+            prvkey: String::new(),
+            addresses: vec![IpAddrMask::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)],
+            port: 0,
+            peers: vec![defguard_wireguard_rs::peer::Peer {
+                allowed_ips: vec![IpAddrMask::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)],
+                ..Default::default()
+            }],
+            mtu: None,
+            fwmark: None,
+        };
+        assert_eq!(wgapi.read_interface_data().unwrap().fwmark, Some(51820));
+        wgapi.configure_peer_routing(&config.peers).unwrap();
+        assert!(run("ip", &["-6", "route", "show", "table", "51820"]).contains("proto 77"));
+        service.configure_ipv6_block("wgrecover", &config, &wgapi);
+        let routes = run("ip", &["-6", "route", "show", "table", "51820"]);
+        assert!(routes.contains("default dev wgrecover"), "{routes}");
+        assert!(!routes.contains("unreachable"), "{routes}");
+
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "replace",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "77",
+            ],
+        );
+        config.peers[0].allowed_ips.clear();
+        service.configure_ipv6_block("wgrecover", &config, &wgapi);
+        assert!(run("ip", &["-6", "route", "show", "table", "51820"]).contains("unreachable"));
+
+        config.peers[0]
+            .allowed_ips
+            .push(IpAddrMask::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0));
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "replace",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "78",
+            ],
+        );
+        service.configure_ipv6_block("wgrecover", &config, &wgapi);
+        assert!(run("ip", &["-6", "route", "show", "table", "51820"]).contains("proto 78"));
+
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "replace",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "77",
+            ],
+        );
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "add",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "78",
+                "metric",
+                "2048",
+            ],
+        );
+        let before = run("ip", &["-6", "route", "show", "table", "51820"]);
+        service.configure_ipv6_block("wgrecover", &config, &wgapi);
+        assert_eq!(
+            before,
+            run("ip", &["-6", "route", "show", "table", "51820"])
+        );
+        run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "del",
+                "unreachable",
+                "default",
+                "table",
+                "51820",
+                "proto",
+                "78",
+                "metric",
+                "2048",
+            ],
+        );
+        run("ip", &["link", "set", "wgrecover", "down"]);
+        service.configure_ipv6_block("wgrecover", &config, &wgapi);
+        assert!(run("ip", &["-6", "route", "show", "table", "51820"]).contains("proto 77"));
+    }
+
+    #[test]
+    fn test_ipv6_default_without_ipv6_address_blocks() {
+        let allowed_ips = [IpAddrMask::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)];
+
+        assert!(should_block_ipv6(allowed_ips.iter(), &[]));
+    }
+
+    #[test]
+    fn test_assigned_ipv6_address_disables_block() {
+        let allowed_ips = [IpAddrMask::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)];
+        let addresses = [IpAddrMask::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)];
+
+        assert!(!should_block_ipv6(allowed_ips.iter(), &addresses));
+    }
+
+    #[test]
+    fn test_without_ipv6_default_does_not_block() {
+        let allowed_ips = [IpAddrMask::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)];
+
+        assert!(!should_block_ipv6(allowed_ips.iter(), &[]));
+    }
+
+    #[test]
+    fn test_ipv4_default_does_not_block_ipv6() {
+        let allowed_ips = [IpAddrMask::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)];
+
+        assert!(!should_block_ipv6(allowed_ips.iter(), &[]));
+    }
+
+    #[test]
+    fn test_block_in_current_table_is_never_deleted() {
+        assert_eq!(
+            ipv6_block_change(Some(51820), 51820, true),
+            Ipv6BlockChange::Keep
+        );
+        assert_eq!(
+            ipv6_block_change(Some(51820), 51820, false),
+            Ipv6BlockChange::ReturnRouteToTunnel
+        );
+    }
+
+    #[test]
+    fn test_block_in_other_table_is_replaced_or_removed() {
+        assert_eq!(
+            ipv6_block_change(Some(51820), 51821, true),
+            Ipv6BlockChange::Replace
+        );
+        assert_eq!(
+            ipv6_block_change(Some(51820), 51821, false),
+            Ipv6BlockChange::Remove
+        );
+        assert_eq!(
+            ipv6_block_change(None, 51820, true),
+            Ipv6BlockChange::Replace
+        );
     }
 }

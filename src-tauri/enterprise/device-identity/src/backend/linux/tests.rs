@@ -11,7 +11,7 @@ use tss_esapi::{
     Context,
 };
 
-use super::{create_srk, srk_template, tcti_configuration};
+use super::{create_srk, srk_template, tcti_configuration, transient_srk_template};
 use crate::{
     AttestationChallenge, AttestationIdentity, AttestationRequest, CredentialChallenge,
     DeviceIdentityError, Identity, TpmAttestationIdentity, TpmEndorsementKey, TpmIdentity,
@@ -120,8 +120,8 @@ async fn test_create_identity_returns_reloadable_key_blobs() {
             ek.out_public,
             Public::unmarshall(&stored.ek.public).expect("decode the stored EK public area")
         );
-        let template =
-            Public::unmarshall(&stored.srk_template).expect("decode the stored SRK template");
+        let template = Public::unmarshall(transient_srk_template(&stored).unwrap())
+            .expect("decode the stored SRK template");
         let srk = context
             .execute_with_nullauth_session(|ctx| {
                 ctx.create_primary(Hierarchy::Owner, template, None, None, None, None)
@@ -207,7 +207,7 @@ fn identity_fixture() -> Identity {
             public: vec![2, 3],
             certificate_chain_der: vec![vec![4], vec![5]],
         },
-        srk_template: vec![6],
+        storage_parent: crate::StorageParent::Transient { template: vec![6] },
         ak: TpmKeyBlobs {
             public: vec![7, 8],
             private: vec![9],

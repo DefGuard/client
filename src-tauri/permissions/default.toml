@@ -31,7 +31,8 @@ commands.allow = [
   "save_device_config",
   "all_instances",
   "connect",
-  "check_route_conflict",
+  "check_can_connect",
+  "open_system_extension_settings",
   "disconnect",
   "update_instance",
   "location_stats",
@@ -75,4 +76,7 @@ commands.allow = [
   "get_posture_data",
   "get_session_state",
   "patch_session_state",
+  "start_device_verification",
+  "get_device_verification_code",
+  "cancel_device_verification",
 ]

@@ -1,37 +1,10 @@
 use std::{
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
-};
-
-use defguard_client_proto::defguard::{
-    client::v1::{
-        self as ipc,
-        desktop_daemon_service_client::DesktopDaemonServiceClient,
-        desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
-    },
-    client_types::{self as http, AttestationFinishResponse, AttestationStartResponse},
-    device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
-    enterprise::posture::v2::DevicePostureData,
-};
-use hyper_util::rt::TokioIo;
-use sqlx::SqlitePool;
-use tempfile::TempDir;
-use tokio::{
-    net::{UnixListener, UnixStream},
-    task::JoinHandle,
-};
-use tokio_stream::wrappers::UnixListenerStream;
-use tonic::{
-    transport::{Channel, Endpoint, Server},
-    Request, Response, Status,
-};
-use tower::service_fn;
-use wiremock::{
-    matchers::{body_json, header, method, path},
-    Mock, MockServer, ResponseTemplate,
 };
 
 use defguard_client_core::{
@@ -40,6 +13,28 @@ use defguard_client_core::{
         NoId,
     },
     enrollment::{enrollment_create_device, enrollment_start, EnrollmentSession},
+};
+use defguard_client_proto::defguard::{
+    client::v1::{
+        self as ipc,
+        desktop_daemon_service_client::DesktopDaemonServiceClient,
+        desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
+        tpm_identity_material::StorageParent,
+    },
+    client_types::{self as http, AttestationFinishResponse, AttestationStartResponse},
+    device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
+    enterprise::posture::v2::DevicePostureData,
+};
+use sqlx::SqlitePool;
+use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic::{
+    transport::{Channel, Endpoint, Server},
+    Request, Response, Status,
+};
+use wiremock::{
+    matchers::{body_json, header, method, path},
+    Mock, MockServer, ResponseTemplate,
 };
 
 pub(super) const DEVICE_ID: Id = 701;
@@ -54,7 +49,7 @@ pub(super) fn material(seed: u8) -> ipc::DeviceIdentityMaterial {
                     public: vec![seed, 2],
                     certificate_chain_der: vec![vec![seed, 3]],
                 }),
-                srk_template: vec![seed, 4],
+                storage_parent: Some(StorageParent::SrkTemplate(vec![seed, 4])),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
@@ -289,7 +284,6 @@ pub(super) struct Daemon {
     pub creates: Arc<AtomicUsize>,
     pub solves: Arc<AtomicUsize>,
     task: JoinHandle<()>,
-    _directory: TempDir,
 }
 
 impl Drop for Daemon {
@@ -306,9 +300,10 @@ impl Daemon {
         creation: Result<(), Status>,
         proof: Result<identity::AttestationChallengeSolution, Status>,
     ) -> Self {
-        let directory = tempfile::tempdir_in("/tmp").unwrap();
-        let socket = directory.path().join("daemon.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        // A loopback transport exercises the same gRPC contract on both platforms.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let endpoint =
+            Endpoint::from_shared(format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let creates = Arc::new(AtomicUsize::new(0));
         let solves = Arc::new(AtomicUsize::new(0));
         let daemon = MockDaemon {
@@ -323,17 +318,14 @@ impl Daemon {
         let task = tokio::spawn(async move {
             Server::builder()
                 .add_service(DesktopDaemonServiceServer::new(daemon))
-                .serve_with_incoming(UnixListenerStream::new(listener))
+                .serve_with_incoming(TcpListenerStream::new(listener))
                 .await
                 .unwrap();
         });
-        let channel = Endpoint::from_static("http://localhost")
+        let channel = endpoint
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(5))
-            .connect_with_connector(service_fn(move |_: tonic::transport::Uri| {
-                let socket = socket.clone();
-                async move { UnixStream::connect(socket).await.map(TokioIo::new) }
-            }))
+            .connect()
             .await
             .unwrap();
         Self {
@@ -341,9 +333,9 @@ impl Daemon {
             creates,
             solves,
             task,
-            _directory: directory,
         }
     }
+
     pub fn counts(&self) -> (usize, usize) {
         (
             self.creates.load(Ordering::SeqCst),
@@ -355,6 +347,7 @@ impl Daemon {
 #[tonic::async_trait]
 impl DesktopDaemonService for MockDaemon {
     type ReadInterfaceDataStream = futures_util::stream::Empty<Result<ipc::InterfaceData, Status>>;
+
     async fn create_device_identity(
         &self,
         request: Request<()>,
@@ -367,6 +360,7 @@ impl DesktopDaemonService for MockDaemon {
             attestation_identity: Some(public()),
         }))
     }
+
     async fn attest_device_identity(
         &self,
         request: Request<ipc::AttestDeviceIdentityRequest>,
@@ -385,48 +379,56 @@ impl DesktopDaemonService for MockDaemon {
         assert_eq!(request.challenge, Some(challenge()));
         self.proof.clone().map(Response::new)
     }
+
     async fn create_interface(
         &self,
         _: Request<ipc::CreateInterfaceRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn remove_interface(
         &self,
         _: Request<ipc::RemoveInterfaceRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn read_interface_data(
         &self,
         _: Request<ipc::ReadInterfaceDataRequest>,
     ) -> Result<Response<Self::ReadInterfaceDataStream>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn save_service_locations(
         &self,
         _: Request<ipc::SaveServiceLocationsRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn delete_service_locations(
         &self,
         _: Request<ipc::DeleteServiceLocationsRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn get_posture_data(
         &self,
         _: Request<()>,
     ) -> Result<Response<DevicePostureData>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn list_interfaces(
         &self,
         _: Request<()>,
     ) -> Result<Response<ipc::ListInterfacesResponse>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn start_update(
         &self,
         _: Request<()>,

@@ -6,7 +6,12 @@ use sqlx::{prelude::Type, query, query_as, query_scalar, types::Json, SqliteExec
 use super::{location::LocationMfaMethod, Id, NoId};
 use crate::{
     mfa_contract::MfaContract,
-    proto::{self, client_types::OpenIdProviderKind as ProtoOpenIdProviderKind},
+    proto::{
+        self,
+        client_types::{
+            DeviceStatus as ProtoDeviceStatus, OpenIdProviderKind as ProtoOpenIdProviderKind,
+        },
+    },
 };
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -32,6 +37,8 @@ pub struct Instance<I = NoId> {
     pub smtp_configured: Option<bool>,
     /// None when Core predates the report, read as available.
     pub openid_available: Option<bool>,
+    /// None until Core reports it or device verification decides it.
+    pub device_status: Option<DeviceStatus>,
 }
 
 /// Factors a Core accepts in an MFA configuration session, static per Core version. Only
@@ -88,7 +95,75 @@ pub fn mfa_capabilities(
         })
 }
 
+fn is_mfa_config_response_authoritative_for_method(method: LocationMfaMethod) -> bool {
+    crate::mfa_config::AUTHORIZING_METHODS.contains(&method.into())
+}
+
+/// None when Core sends no status or one this client does not know, both read as no report.
+#[must_use]
+pub fn reported_device_status(
+    instance_info: &proto::client_types::InstanceInfo,
+) -> Option<DeviceStatus> {
+    match ProtoDeviceStatus::try_from(instance_info.device_status?).ok()? {
+        ProtoDeviceStatus::Unknown => None,
+        ProtoDeviceStatus::Unverified => Some(DeviceStatus::Unverified),
+        ProtoDeviceStatus::Verified => Some(DeviceStatus::Verified),
+        ProtoDeviceStatus::Blocked => Some(DeviceStatus::Blocked),
+    }
+}
+
 impl<I> Instance<I> {
+    /// An MFA configuration session reports current state only for
+    /// [`AUTHORIZING_METHODS`](crate::mfa_config::AUTHORIZING_METHODS), so saved methods outside
+    /// that list are kept.
+    pub fn merge_mfa_configured_methods(&mut self, reported_methods: &[LocationMfaMethod]) -> bool {
+        let Some(mut methods) = self
+            .mfa_configured_methods
+            .as_ref()
+            .map(|json| json.0.clone())
+        else {
+            return false;
+        };
+
+        methods.retain(|method| !is_mfa_config_response_authoritative_for_method(*method));
+        methods.extend(
+            reported_methods
+                .iter()
+                .copied()
+                .filter(|method| is_mfa_config_response_authoritative_for_method(*method)),
+        );
+        methods.sort_unstable();
+        methods.dedup();
+
+        if self
+            .mfa_configured_methods
+            .as_ref()
+            .is_some_and(|saved| saved.0 == methods)
+        {
+            return false;
+        }
+
+        self.mfa_configured_methods = Some(Json(methods));
+        true
+    }
+
+    pub fn add_mfa_configured_method(&mut self, method: LocationMfaMethod) -> bool {
+        let Some(methods) = self.mfa_configured_methods.as_mut().map(|json| &mut json.0) else {
+            return false;
+        };
+        if methods.contains(&method) {
+            return false;
+        }
+        methods.push(method);
+        methods.sort_unstable();
+        true
+    }
+
+    #[must_use]
+    pub fn is_device_blocked(&self) -> bool {
+        self.device_status == Some(DeviceStatus::Blocked)
+    }
+
     /// Returns whether any MFA field changed, factor availability included.
     pub fn sync_mfa_state(&mut self, instance_info: &proto::client_types::InstanceInfo) -> bool {
         let configured_methods = mfa_configured_methods(instance_info);
@@ -130,6 +205,7 @@ impl From<proto::client_types::InstanceInfo> for Instance<NoId> {
         let mfa_contract = mfa_contract_from_instance_info(&instance_info);
         let mfa_capabilities = mfa_capabilities(&instance_info).map(Json);
         let openid_provider_kind = instance_info.openid_provider_kind().into();
+        let device_status = reported_device_status(&instance_info);
         Self {
             id: NoId,
             name: instance_info.name,
@@ -148,6 +224,7 @@ impl From<proto::client_types::InstanceInfo> for Instance<NoId> {
             mfa_capabilities,
             smtp_configured: instance_info.smtp_configured,
             openid_available: instance_info.openid_available,
+            device_status,
         }
     }
 }
@@ -204,6 +281,55 @@ impl Instance<Id> {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Writes only the configured methods, so a concurrent poll's other changes survive.
+    pub async fn update_mfa_configured_methods<'e, E>(
+        executor: E,
+        id: Id,
+        mfa_configured_methods: Option<&Json<Vec<LocationMfaMethod>>>,
+    ) -> Result<bool, sqlx::Error>
+    where
+        E: SqliteExecutor<'e>,
+    {
+        let result = query!(
+            "UPDATE instance SET mfa_configured_methods = $1 WHERE id = $2;",
+            mfa_configured_methods,
+            id
+        )
+        .execute(executor)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    pub async fn update_token<'e, E>(executor: E, id: Id, token: &str) -> Result<bool, sqlx::Error>
+    where
+        E: SqliteExecutor<'e>,
+    {
+        let result = query!("UPDATE instance SET token = $1 WHERE id = $2;", token, id)
+            .execute(executor)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Written on its own, save leaves it alone so a poll saving a stale instance cannot undo a
+    /// verification decision.
+    pub async fn set_device_status<'e, E>(
+        executor: E,
+        id: Id,
+        device_status: DeviceStatus,
+    ) -> Result<bool, sqlx::Error>
+    where
+        E: SqliteExecutor<'e>,
+    {
+        let result = query!(
+            "UPDATE instance SET device_status = $1 WHERE id = $2;",
+            device_status,
+            id
+        )
+        .execute(executor)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     pub async fn all<'e, E>(executor: E) -> Result<Vec<Self>, sqlx::Error>
     where
         E: SqliteExecutor<'e>,
@@ -215,7 +341,8 @@ impl Instance<Id> {
             openid_provider_kind \"openid_provider_kind: _\", \
             mfa_configured_methods \"mfa_configured_methods: _\", \
             mfa_capabilities \"mfa_capabilities: _\", \
-            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available \
+            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available, \
+            device_status \"device_status: _\" \
             FROM instance ORDER BY name ASC;"
         )
         .fetch_all(executor)
@@ -234,7 +361,8 @@ impl Instance<Id> {
             openid_provider_kind \"openid_provider_kind: _\", \
             mfa_configured_methods \"mfa_configured_methods: _\", \
             mfa_capabilities \"mfa_capabilities: _\", \
-            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available \
+            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available, \
+            device_status \"device_status: _\" \
             FROM instance WHERE id = $1;",
             id
         )
@@ -254,7 +382,8 @@ impl Instance<Id> {
             openid_provider_kind \"openid_provider_kind: _\", \
             mfa_configured_methods \"mfa_configured_methods: _\", \
             mfa_capabilities \"mfa_capabilities: _\", \
-            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available \
+            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available, \
+            device_status \"device_status: _\" \
             FROM instance WHERE name = $1;",
             name
         )
@@ -293,7 +422,8 @@ impl Instance<Id> {
             openid_provider_kind \"openid_provider_kind: _\", \
             mfa_configured_methods \"mfa_configured_methods: _\", \
             mfa_capabilities \"mfa_capabilities: _\", \
-            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available \
+            mfa_contract \"mfa_contract: _\", smtp_configured, openid_available, \
+            device_status \"device_status: _\" \
             FROM instance \
             WHERE token IS NOT NULL ORDER BY name ASC;"
         )
@@ -322,6 +452,25 @@ impl Instance<Id> {
     {
         if Self::tunnels_disabled(executor).await? {
             return Err(crate::error::Error::TunnelsDisabled);
+        }
+        Ok(())
+    }
+
+    pub async fn ensure_device_not_blocked<'e, E>(
+        executor: E,
+        instance_id: Id,
+    ) -> Result<(), crate::error::Error>
+    where
+        E: SqliteExecutor<'e>,
+    {
+        let blocked = Self::find_by_id(executor, instance_id)
+            .await?
+            .is_some_and(|instance| instance.is_device_blocked());
+        if blocked {
+            warn!(
+                "Refusing to connect a location of instance {instance_id}: the device is blocked"
+            );
+            return Err(crate::error::Error::DeviceBlocked);
         }
         Ok(())
     }
@@ -361,8 +510,8 @@ impl Instance<NoId> {
             "INSERT INTO instance (name, uuid, url, proxy_url, username, token, \
             client_traffic_policy , enterprise_enabled, disable_tunnels, openid_display_name, \
             openid_provider_kind, mfa_configured_methods, mfa_capabilities, mfa_contract, \
-            smtp_configured, openid_available) \
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
+            smtp_configured, openid_available, device_status) \
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
             RETURNING id;",
             self.name,
             self.uuid,
@@ -379,7 +528,8 @@ impl Instance<NoId> {
             self.mfa_capabilities,
             self.mfa_contract,
             self.smtp_configured,
-            self.openid_available
+            self.openid_available,
+            self.device_status
         )
         .fetch_one(executor)
         .await?;
@@ -401,6 +551,7 @@ impl Instance<NoId> {
             mfa_capabilities: self.mfa_capabilities,
             smtp_configured: self.smtp_configured,
             openid_available: self.openid_available,
+            device_status: self.device_status,
         })
     }
 }
@@ -424,6 +575,16 @@ pub struct InstanceInfo<I = NoId> {
     pub mfa_capabilities: Option<MfaCapabilities>,
     pub smtp_configured: Option<bool>,
     pub openid_available: Option<bool>,
+    pub device_status: Option<DeviceStatus>,
+    /// Verification needs the polling token, which is never sent to the frontend.
+    pub device_verification_available: bool,
+}
+
+impl<I> InstanceInfo<I> {
+    #[must_use]
+    pub fn is_device_blocked(&self) -> bool {
+        self.device_status == Some(DeviceStatus::Blocked)
+    }
 }
 
 impl fmt::Display for InstanceInfo<Id> {
@@ -454,6 +615,15 @@ pub enum OpenIdProviderKind {
     Microsoft = 3,
     Okta = 4,
     JumpCloud = 5,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Type)]
+#[repr(u32)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceStatus {
+    Unverified = 1,
+    Verified = 2,
+    Blocked = 3,
 }
 
 impl From<ProtoOpenIdProviderKind> for OpenIdProviderKind {
@@ -536,7 +706,84 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         }
+    }
+
+    #[test]
+    fn test_merge_mfa_configured_methods_replaces_empty_state() {
+        let mut instance = new_instance();
+        instance.mfa_configured_methods = Some(Json(vec![]));
+
+        assert!(instance.merge_mfa_configured_methods(&[LocationMfaMethod::Totp]));
+        assert_eq!(
+            instance.mfa_configured_methods.unwrap().0,
+            vec![LocationMfaMethod::Totp]
+        );
+    }
+
+    #[test]
+    fn test_merge_mfa_configured_methods_removes_stale_methods() {
+        let mut instance = new_instance();
+        instance.mfa_configured_methods = Some(Json(vec![
+            LocationMfaMethod::Totp,
+            LocationMfaMethod::Email,
+            LocationMfaMethod::Biometric,
+        ]));
+
+        assert!(instance.merge_mfa_configured_methods(&[LocationMfaMethod::Totp]));
+        assert_eq!(
+            instance.mfa_configured_methods.unwrap().0,
+            vec![LocationMfaMethod::Totp, LocationMfaMethod::Biometric]
+        );
+    }
+
+    #[test]
+    fn test_merge_mfa_configured_methods_keeps_other_factors() {
+        let mut instance = new_instance();
+        instance.mfa_configured_methods = Some(Json(vec![
+            LocationMfaMethod::Biometric,
+            LocationMfaMethod::MobileApprove,
+        ]));
+
+        assert!(instance.merge_mfa_configured_methods(&[LocationMfaMethod::Totp]));
+        assert_eq!(
+            instance.mfa_configured_methods.unwrap().0,
+            vec![
+                LocationMfaMethod::Totp,
+                LocationMfaMethod::Biometric,
+                LocationMfaMethod::MobileApprove,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_merge_mfa_configured_methods_leaves_unreported_state_untouched() {
+        let mut instance = new_instance();
+
+        assert!(!instance.merge_mfa_configured_methods(&[LocationMfaMethod::Totp]));
+        assert!(instance.mfa_configured_methods.is_none());
+    }
+
+    #[test]
+    fn test_add_mfa_configured_method_sorts_and_does_not_duplicate() {
+        let mut instance = new_instance();
+        instance.mfa_configured_methods = Some(Json(vec![LocationMfaMethod::Fido2]));
+
+        assert!(instance.add_mfa_configured_method(LocationMfaMethod::Totp));
+        assert_eq!(
+            instance.mfa_configured_methods.as_ref().unwrap().0,
+            vec![LocationMfaMethod::Totp, LocationMfaMethod::Fido2]
+        );
+        assert!(!instance.add_mfa_configured_method(LocationMfaMethod::Fido2));
+    }
+
+    #[test]
+    fn test_add_mfa_configured_method_leaves_unreported_state_untouched() {
+        let mut instance = new_instance();
+
+        assert!(!instance.add_mfa_configured_method(LocationMfaMethod::Totp));
+        assert!(instance.mfa_configured_methods.is_none());
     }
 
     #[sqlx::test(migrations = "../migrations")]
@@ -603,6 +850,127 @@ mod tests {
             !Instance::update_mfa_contract(&pool, 999, MfaContract::MultiStep)
                 .await
                 .unwrap()
+        );
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn test_update_mfa_configured_methods_keeps_concurrent_changes(pool: SqlitePool) {
+        let mut stale = new_instance().save(&pool).await.unwrap();
+        stale.mfa_configured_methods = Some(Json(Vec::new()));
+        stale.save(&pool).await.unwrap();
+
+        let mut polled = Instance::find_by_id(&pool, stale.id)
+            .await
+            .unwrap()
+            .unwrap();
+        polled.proxy_url = "https://polled-proxy.example".into();
+        polled.save(&pool).await.unwrap();
+
+        assert!(stale.add_mfa_configured_method(LocationMfaMethod::Totp));
+        assert!(Instance::update_mfa_configured_methods(
+            &pool,
+            stale.id,
+            stale.mfa_configured_methods.as_ref()
+        )
+        .await
+        .unwrap());
+
+        let updated = Instance::find_by_id(&pool, stale.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            updated.mfa_configured_methods.map(|json| json.0),
+            Some(vec![LocationMfaMethod::Totp])
+        );
+        assert_eq!(updated.proxy_url, "https://polled-proxy.example");
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn test_update_token_changes_only_token(pool: SqlitePool) {
+        let instance = new_instance().save(&pool).await.unwrap();
+
+        assert!(Instance::update_token(&pool, instance.id, "rotated-token")
+            .await
+            .unwrap());
+        let updated = Instance::find_by_id(&pool, instance.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.token.as_deref(), Some("rotated-token"));
+        assert_eq!(updated.proxy_url, instance.proxy_url);
+        assert_eq!(updated.mfa_contract, instance.mfa_contract);
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn test_device_status_survives_save(pool: SqlitePool) {
+        let instance = new_instance().save(&pool).await.unwrap();
+        assert_eq!(instance.device_status, None);
+        assert!(!instance.is_device_blocked());
+
+        assert!(
+            Instance::set_device_status(&pool, instance.id, DeviceStatus::Blocked)
+                .await
+                .unwrap()
+        );
+        let blocked = Instance::find_by_id(&pool, instance.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(blocked.is_device_blocked());
+
+        // A poll saves an instance it loaded before the block, the block must stay.
+        let mut stale = instance;
+        stale.name = "renamed".into();
+        stale.save(&pool).await.unwrap();
+        let saved = Instance::find_by_id(&pool, stale.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.name, "renamed");
+        assert!(saved.is_device_blocked());
+        assert!(Instance::all(&pool).await.unwrap()[0].is_device_blocked());
+
+        assert!(
+            Instance::set_device_status(&pool, saved.id, DeviceStatus::Verified)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            Instance::find_by_id(&pool, saved.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .device_status,
+            Some(DeviceStatus::Verified)
+        );
+        assert!(
+            !Instance::set_device_status(&pool, 999, DeviceStatus::Blocked)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn test_reported_device_status() {
+        let mut info = proto::client_types::InstanceInfo::default();
+        assert_eq!(reported_device_status(&info), None);
+        info.device_status = Some(ProtoDeviceStatus::Unknown as i32);
+        assert_eq!(reported_device_status(&info), None);
+        info.device_status = Some(99);
+        assert_eq!(reported_device_status(&info), None);
+        info.device_status = Some(ProtoDeviceStatus::Unverified as i32);
+        assert_eq!(
+            reported_device_status(&info),
+            Some(DeviceStatus::Unverified)
+        );
+        info.device_status = Some(ProtoDeviceStatus::Verified as i32);
+        assert_eq!(reported_device_status(&info), Some(DeviceStatus::Verified));
+        info.device_status = Some(ProtoDeviceStatus::Blocked as i32);
+        assert_eq!(reported_device_status(&info), Some(DeviceStatus::Blocked));
+        assert_eq!(
+            Instance::from(info).device_status,
+            Some(DeviceStatus::Blocked)
         );
     }
 
@@ -727,6 +1095,7 @@ mod tests {
         assert_eq!(instance.client_traffic_policy, ClientTrafficPolicy::None);
         assert!(!instance.disable_tunnels);
         assert_eq!(instance.mfa_contract, MfaContract::Legacy);
+        assert_eq!(instance.device_status, None);
     }
 
     fn new_instance_with_tunnels_disabled(disable: bool) -> Instance<NoId> {
@@ -821,6 +1190,7 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         };
         // Model has false, proto has true → not equal.
         assert_ne!(instance, info);
@@ -890,6 +1260,7 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         };
         // Never reported vs reported as [totp], a change the poller has to persist.
         assert_ne!(instance, info);
@@ -928,6 +1299,7 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         };
         // The same factors in another order are not a change worth a full config update.
         assert_eq!(instance, info);
@@ -1009,6 +1381,7 @@ mod tests {
             mfa_capabilities: None,
             smtp_configured: None,
             openid_available: None,
+            device_status: None,
         };
         // a Core upgraded to configure MFA from the client
         assert_ne!(instance, info);
