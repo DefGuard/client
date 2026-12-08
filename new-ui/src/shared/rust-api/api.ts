@@ -137,8 +137,10 @@ const getPlatformHeader = (): Promise<string> => invoke(TauriCommand.GetPlatform
 const getLatestAppVersion = (): Promise<NewAppVersionInfo> =>
   invoke(TauriCommand.GetLatestAppVersion);
 
-// Resolves with the version being installed; the app quits shortly after.
+// Resolves with the version being installed; the app restarts shortly after.
 const startUpdate = (): Promise<string> => invoke(TauriCommand.StartUpdate);
+
+const canInstallUpdate = (): Promise<boolean> => invoke(TauriCommand.CanInstallUpdate);
 
 const getClientBuildVersion = (): Promise<string> =>
   invoke(TauriCommand.GetClientBuildVersion);
@@ -405,6 +407,7 @@ export const api = {
   getPlatformHeader,
   getLatestAppVersion,
   startUpdate,
+  canInstallUpdate,
   getClientBuildVersion,
   openLink,
   startGlobalLogWatcher,

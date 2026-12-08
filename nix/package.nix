@@ -92,7 +92,7 @@
     inherit version pnpm;
     src = ../new-ui;
     fetcherVersion = 4;
-    hash = "sha256-I8YRY7X1jypMShRT6Yg00lHo5kG58If+3RrCapXnh0g=";
+    hash = "sha256-zlXY4Rc6QlZxa0zXSjkVlisxIM2n/eDtzp2SoSc5XGE=";
   };
 
   # Pre-build the new UI frontend so Tauri can serve it as WebviewUrl::App("compact/") and "full/".

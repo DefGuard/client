@@ -191,6 +191,7 @@ pub fn run_app() {
             delete_tunnel,
             get_latest_app_version,
             start_update,
+            can_install_update,
             get_client_build_version,
             start_global_logwatcher,
             stop_global_logwatcher,
@@ -339,6 +340,12 @@ pub fn run_app() {
                 });
 
                 app.set_dock_visibility(false);
+            }
+
+            #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+            if crate::self_update::has_pubkey(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
 
             // macOS: see `autostart` module.

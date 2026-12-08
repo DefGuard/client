@@ -8,6 +8,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+semver.workspace = true
 
 [build-dependencies]
 vergen-git2.workspace = true
