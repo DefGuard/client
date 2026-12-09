@@ -321,6 +321,46 @@ async fn test_mfa_start_retries_with_proof_and_unchanged_request() {
 }
 
 #[tokio::test]
+async fn test_mfa_start_stops_after_second_possession_challenge() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/mfa-flow/start"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(MfaFlowStartResponse {
+                outcome: Some(mfa_flow_start_response::Outcome::PossessionChallenge(
+                    PossessionChallenge {
+                        challenge_id: "proof-required".into(),
+                        data: vec![1, 2, 3],
+                        expires_at: 1_800_000_000,
+                    },
+                )),
+            }),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let mut solver_calls = 0;
+    let result = super::mfa_start(
+        MfaContract::MultiStep,
+        mock_url(&server),
+        start_request(),
+        async |challenge| {
+            solver_calls += 1;
+            Ok(PossessionChallengeSolution {
+                challenge_id: challenge.challenge_id,
+                ..Default::default()
+            })
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(MfaError::Other { message })
+        if message == "Core returned a second device identity challenge"));
+    assert_eq!(solver_calls, 1);
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn test_mfa_start_distinguishes_proof_failure_from_internal_error() {
     use crate::error::Error;
 

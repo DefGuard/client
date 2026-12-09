@@ -355,6 +355,8 @@ pub async fn mfa_start(
             })
         }
         MfaContract::MultiStep => {
+            let location_id = request.location_id;
+            debug!("Starting multi-step MFA for location {location_id}");
             let mut request = MfaFlowStartRequest {
                 location_id: request.location_id,
                 pubkey: request.pubkey,
@@ -367,12 +369,11 @@ pub async fn mfa_start(
                 response.outcome
             {
                 if challenge.challenge_id.is_empty() || challenge.data.is_empty() {
+                    error!("Invalid device identity challenge for MFA location {location_id}");
                     return Err(MfaError::Other {
                         message: "Invalid device identity challenge".into(),
                     });
                 }
-                // Core binds the challenge to the original posture data and ordered MFA plan.
-                let location_id = request.location_id;
                 debug!("Answering device identity challenge for MFA location {location_id}");
                 let solution = solve(challenge).await.map_err(|error| {
                     error!("Could not build device identity proof for MFA location {location_id}");
@@ -385,13 +386,36 @@ pub async fn mfa_start(
                         },
                     }
                 })?;
-                info!("Built device identity proof for MFA location {location_id}");
+                // Add only the proof so the posture data and ordered MFA plan still match the
+                // challenge. Proceed to MFA only after Core accepts the retry.
                 request.possession_challenge_solution = Some(solution);
-                response = send_mfa_flow_start(&url, &request, first_method as i32).await?;
+                debug!("Retrying MFA start with device identity proof for location {location_id}");
+                response = send_mfa_flow_start(&url, &request, first_method as i32)
+                    .await
+                    .inspect_err(|error| match error {
+                        MfaError::MfaRejected { .. }
+                        | MfaError::PostureRejected { .. }
+                        | MfaError::AttemptLimit { .. }
+                        | MfaError::MobileClientOutdated => {
+                            warn!("MFA start retry rejected for location {location_id}");
+                        }
+                        MfaError::NetworkError { .. } => {
+                            error!(
+                                "MFA start retry could not reach proxy for location {location_id}"
+                            );
+                        }
+                        MfaError::ProxyError { status, .. } => {
+                            error!(
+                                "MFA start retry failed for location {location_id}: HTTP {status}"
+                            );
+                        }
+                        _ => error!("Invalid MFA start retry response for location {location_id}"),
+                    })?;
             }
             let accepted = match response.outcome {
                 Some(mfa_flow_start_response::Outcome::Accepted(accepted)) => accepted,
                 Some(mfa_flow_start_response::Outcome::Rejected(rejected)) => {
+                    warn!("Multi-step MFA start rejected for location {location_id}");
                     let messages = rejected
                         .rejections
                         .iter()
@@ -407,6 +431,9 @@ pub async fn mfa_start(
                     });
                 }
                 Some(mfa_flow_start_response::Outcome::PossessionChallenge(_)) => {
+                    error!(
+                        "MFA start retry returned a second challenge for location {location_id}"
+                    );
                     return Err(MfaError::Other {
                         message: "Core returned a second device identity challenge".into(),
                     });
@@ -425,9 +452,11 @@ pub async fn mfa_start(
             let first_step = accepted.first_step.ok_or_else(|| MfaError::Other {
                 message: "MFA flow start response did not include the first step".into(),
             })?;
+            let first_step = started_step(first_step)?;
+            info!("Started multi-step MFA for location {location_id}");
             Ok(MfaStartResponse {
                 token: accepted.token,
-                first_step: started_step(first_step)?,
+                first_step,
             })
         }
     }
