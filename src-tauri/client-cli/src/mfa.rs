@@ -53,6 +53,7 @@ fn into_cli(err: mfa::MfaError) -> CliError {
         | mfa::MfaError::Other { .. } => CliError::Other(msg),
         mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Timeout => CliError::MfaFailed(msg),
@@ -391,7 +392,7 @@ async fn start_session(
             selected_methods,
         },
         async move |challenge| {
-            defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
+            defguard_client_posture::possession::solve(instance_id, challenge).await
         },
     )
     .await

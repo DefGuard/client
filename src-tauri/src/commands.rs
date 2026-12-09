@@ -266,6 +266,7 @@ fn mfa_error_is_terminal(error: &mfa::MfaError) -> bool {
         mfa::MfaError::Cancelled
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Other { .. } => true,
@@ -2302,7 +2303,7 @@ async fn begin_mfa_step(
     match input {
         MfaBeginStepInput::Start(request) => {
             let response = mfa::mfa_start(contract, proxy_url, *request, async move |challenge| {
-                defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
+                defguard_client_posture::possession::solve(instance_id, challenge).await
             })
             .await?;
             Ok(MfaBeginStepResponse {
