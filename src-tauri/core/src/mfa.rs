@@ -292,8 +292,10 @@ fn started_step(step: MfaStepStarted) -> Result<MfaStepStartResponse, MfaError> 
     })
 }
 
-/// Start an MFA session using the persisted contract selected by the caller.
-/// Starts MFA and answers at most one possession challenge using the caller's solver.
+/// Start MFA using the persisted contract and answer at most one possession challenge.
+///
+/// The caller supplies `solve` because the enterprise posture crate owns device signing
+/// and already depends on this crate. This also lets tests supply a proof without a TPM.
 pub async fn mfa_start(
     contract: MfaContract,
     proxy_url: Url,
