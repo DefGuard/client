@@ -26,7 +26,7 @@ use std::{
 
 use defguard_client_common::{
     release::parse_release_version, PROGRAM_DATA_DIR, UPDATED_ARG, UPDATE_CHECK_PRODUCT,
-    UPDATE_CHECK_URL, VERSION,
+    UPDATE_CHECK_URL, UPDATE_WINDOW_EXE_PREFIX, VERSION,
 };
 use defguard_client_proto::defguard::client::v1::{
     UpdateOutcome, UpdateProgress, UpdateStage, UpdateStatus,
@@ -362,16 +362,17 @@ fn conclude(pending: PendingUpdate, failure: Option<String>, delay: Duration, di
             dir.join(INSTALL_LOG_FILE).display()
         ),
     }
+    let failed = failure.is_some();
     *last_outcome() = Some(UpdateOutcome {
         version: pending.version.clone(),
-        succeeded: failure.is_none(),
+        succeeded: !failed,
         message: failure.unwrap_or_default(),
         finished: false,
     });
 
     thread::spawn(move || {
         thread::sleep(delay);
-        relaunch_clients(&pending.sessions);
+        relaunch_clients(&pending.sessions, failed);
         if let Some(outcome) = last_outcome().as_mut() {
             outcome.finished = true;
         }
@@ -795,6 +796,23 @@ fn close_clients() -> Vec<u32> {
 
 /// Processes named like the client, with their session.
 fn client_processes() -> Vec<(u32, u32)> {
+    processes_matching(|name| name.eq_ignore_ascii_case(CLIENT_EXE))
+}
+
+fn is_update_window(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with(UPDATE_WINDOW_EXE_PREFIX) && name.ends_with(".exe")
+}
+
+/// Sessions with an update window open, which offers the user the client's relaunch itself.
+fn update_window_sessions() -> Vec<u32> {
+    processes_matching(is_update_window)
+        .into_iter()
+        .map(|(_, session)| session)
+        .collect()
+}
+
+fn processes_matching(matches: impl Fn(&str) -> bool) -> Vec<(u32, u32)> {
     let mut found = Vec::new();
     let mut info: *mut WTS_PROCESS_INFOW = null_mut();
     let mut count = 0u32;
@@ -812,7 +830,7 @@ fn client_processes() -> Vec<(u32, u32)> {
                 .take_while(|&i| *process.pProcessName.add(i) != 0)
                 .count();
             let name = String::from_utf16_lossy(slice::from_raw_parts(process.pProcessName, len));
-            if name.eq_ignore_ascii_case(CLIENT_EXE) {
+            if matches(&name) {
                 found.push((process.ProcessId, process.SessionId));
             }
         }
@@ -840,18 +858,48 @@ fn same_path(a: &Path, b: &Path) -> bool {
         .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
 }
 
-fn relaunch_clients(sessions: &[u32]) {
+/// The sessions to relaunch the client in: those it was closed in, or the console's.
+fn relaunch_targets(sessions: &[u32], console: Option<u32>) -> Vec<u32> {
     if sessions.is_empty() {
-        // SAFETY: no arguments, returns a session id or u32::MAX.
-        let console = unsafe { WTSGetActiveConsoleSessionId() };
-        if console == u32::MAX {
-            info!("No active console session, not relaunching the client");
-        } else {
-            relaunch_client(console);
-        }
+        console.into_iter().collect()
+    } else {
+        sessions.to_vec()
+    }
+}
+
+/// After a failure the update window's restart button brings the client back, so the user
+/// decides when. Sessions without a window still get it, the window may have died.
+fn sessions_to_relaunch(targets: Vec<u32>, window_sessions: &[u32], failed: bool) -> Vec<u32> {
+    if !failed {
+        return targets;
+    }
+    targets
+        .into_iter()
+        .filter(|session| {
+            let has_window = window_sessions.contains(session);
+            if has_window {
+                info!("Update window open in session {session}, leaving the relaunch to it");
+            }
+            !has_window
+        })
+        .collect()
+}
+
+fn relaunch_clients(sessions: &[u32], failed: bool) {
+    // SAFETY: no arguments, returns a session id or u32::MAX.
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console = (console != u32::MAX).then_some(console);
+    let targets = relaunch_targets(sessions, console);
+    if targets.is_empty() {
+        info!("No active console session, not relaunching the client");
         return;
     }
-    for &session in sessions {
+    let window_sessions = if failed {
+        update_window_sessions()
+    } else {
+        Vec::new()
+    };
+    for session in sessions_to_relaunch(targets, &window_sessions, failed) {
         relaunch_client(session);
     }
 }
@@ -944,6 +992,28 @@ mod tests {
         .unwrap();
         let pending: PendingUpdate = serde_json::from_slice(&marker).unwrap();
         assert_eq!(pending.sessions, [1, 3]);
+    }
+
+    #[test]
+    fn relaunches_in_the_console_session_without_recorded_sessions() {
+        assert_eq!(relaunch_targets(&[], Some(1)), [1]);
+        assert!(relaunch_targets(&[], None).is_empty());
+        assert_eq!(relaunch_targets(&[2, 3], Some(1)), [2, 3]);
+    }
+
+    #[test]
+    fn leaves_the_relaunch_to_update_windows_only_after_a_failure() {
+        assert_eq!(sessions_to_relaunch(vec![1, 2], &[1], false), [1, 2]);
+        assert_eq!(sessions_to_relaunch(vec![1, 2], &[1], true), [2]);
+        assert_eq!(sessions_to_relaunch(vec![1, 2], &[], true), [1, 2]);
+    }
+
+    #[test]
+    fn recognises_update_window_copies() {
+        assert!(is_update_window("defguard-update-window-1234.exe"));
+        assert!(is_update_window("Defguard-Update-Window-1234.EXE"));
+        assert!(!is_update_window("defguard-client.exe"));
+        assert!(!is_update_window("defguard-update-window-1234.log"));
     }
 
     #[test]

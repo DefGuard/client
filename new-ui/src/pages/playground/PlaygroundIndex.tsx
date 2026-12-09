@@ -9,6 +9,7 @@ import { PlaygroundTestSelectionItem } from './components/PlaygroundTestSelectio
 import { PlaygroundTestSnackbar } from './components/PlaygroundTestSnackbar/PlaygroundTestSnackbar';
 import { PlaygroundTestSnackbarElement } from './components/PlaygroundTestSnackbarElement/PlaygroundTestSnackbarElement';
 import { PlaygroundTestUpdateProgressRow } from './components/PlaygroundTestUpdateProgressRow/PlaygroundTestUpdateProgressRow';
+import { PlaygroundTestUpdateWindow } from './components/PlaygroundTestUpdateWindow/PlaygroundTestUpdateWindow';
 import { PlaygroundTestWindowHeader } from './components/PlaygroundTestWindowHeader/PlaygroundTestWindowHeader';
 
 type PlaygroundTab = {
@@ -28,7 +29,11 @@ const tabs: PlaygroundTab[] = [
   },
   {
     title: 'Updates',
-    tests: [PlaygroundTestWindowHeader, PlaygroundTestUpdateProgressRow],
+    tests: [
+      PlaygroundTestWindowHeader,
+      PlaygroundTestUpdateProgressRow,
+      PlaygroundTestUpdateWindow,
+    ],
   },
   {
     title: 'Snackbar',

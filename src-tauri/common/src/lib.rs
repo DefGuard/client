@@ -24,6 +24,9 @@ pub const UPDATED_ARG: &str = "--updated";
 /// Starts the client as the standalone "update in progress" window.
 pub const UPDATE_WINDOW_ARG: &str = "--update-window";
 
+/// File name prefix of the update window's temporary copy, so the service can tell it is running.
+pub const UPDATE_WINDOW_EXE_PREFIX: &str = "defguard-update-window-";
+
 /// Build a `--version` output string for a given binary name.
 ///
 /// Uses the `DEFGUARD_CLIENT_BUILD_VERSION` environment variable when set (CI pre-release

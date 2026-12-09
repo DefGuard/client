@@ -1,9 +1,14 @@
 //! Client side of the Windows self-update: tracks the service's progress for the UI, and hands
 //! over to the standalone update window when the installer is about to run.
 
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex, MutexGuard, PoisonError,
+use std::{
+    io,
+    path::Path,
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, MutexGuard, PoisonError,
+    },
 };
 
 use serde::Serialize;
@@ -186,14 +191,9 @@ pub fn clean_up() {
 
 #[cfg(windows)]
 mod platform {
-    use std::{
-        env, fs, io,
-        os::windows::process::CommandExt,
-        path::{Path, PathBuf},
-        process::Command,
-    };
+    use std::{env, fs, io, os::windows::process::CommandExt, path::PathBuf, process::Command};
 
-    use defguard_client_common::{UPDATE_WINDOW_ARG, VERSION};
+    use defguard_client_common::{UPDATE_WINDOW_ARG, UPDATE_WINDOW_EXE_PREFIX, VERSION};
     use defguard_client_core::{
         connection::daemon_client::DAEMON_CLIENT,
         proto::client::v1::{UpdateProgress, UpdateStage},
@@ -274,7 +274,10 @@ mod platform {
         let exe = env::current_exe()?;
         let dir = window_dir();
         fs::create_dir_all(&dir)?;
-        let copy = dir.join(format!("defguard-update-window-{}.exe", std::process::id()));
+        let copy = dir.join(format!(
+            "{UPDATE_WINDOW_EXE_PREFIX}{}.exe",
+            std::process::id()
+        ));
         fs::copy(&exe, &copy)?;
         Command::new(&copy)
             .arg(UPDATE_WINDOW_ARG)
@@ -335,16 +338,6 @@ mod platform {
             }
         }
     }
-
-    /// The installed client, for an update window whose service never came back.
-    pub(crate) fn launch_client(exe: &Path) {
-        if let Err(err) = Command::new(exe)
-            .arg(defguard_client_common::UPDATED_ARG)
-            .spawn()
-        {
-            error!("Failed to start {}: {err}", exe.display());
-        }
-    }
 }
 
 #[cfg(not(windows))]
@@ -378,8 +371,14 @@ mod platform {
     }
 }
 
-#[cfg(windows)]
-pub(crate) use platform::launch_client;
+/// Starts the installed client from the update window, which owns the relaunch after a failed
+/// update.
+pub(crate) fn launch_client(exe: &Path) -> io::Result<()> {
+    Command::new(exe)
+        .arg(defguard_client_common::UPDATED_ARG)
+        .spawn()
+        .map(drop)
+}
 
 #[cfg(test)]
 mod tests {

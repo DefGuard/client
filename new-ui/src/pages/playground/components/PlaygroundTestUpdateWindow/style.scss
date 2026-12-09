@@ -1,0 +1,37 @@
+.playground-test-update-window {
+  display: flex;
+  flex-flow: column;
+  align-items: stretch;
+  row-gap: var(--spacing-xl);
+  width: 800px;
+  padding: 0 var(--spacing-xl);
+  box-sizing: border-box;
+
+  & > h3 {
+    margin: 0;
+    font: var(--t-body-sm-600);
+    color: var(--fg-white-100);
+    text-align: center;
+  }
+
+  & > .states {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--spacing-xl);
+
+    .window {
+      display: grid;
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr;
+      width: 400px;
+      height: 360px;
+      padding: var(--spacing-2xl) var(--spacing-xl) var(--spacing-xl);
+      box-sizing: border-box;
+      border: var(--border-1) solid var(--border-default);
+      border-radius: var(--radius-lg);
+      text-align: center;
+    }
+  }
+}

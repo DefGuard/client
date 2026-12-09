@@ -1,17 +1,23 @@
 import './style.scss';
+import { useMutation } from '@tanstack/react-query';
+import { api } from '../../shared/rust-api/api';
+import { UpdateFailed } from './components/UpdateFailed/UpdateFailed';
+import { UpdateInProgress } from './components/UpdateInProgress/UpdateInProgress';
+import { useUpdateWindowState } from './hooks/useUpdateWindowState';
 
 export const UpdateProgressPage = () => {
+  const state = useUpdateWindowState();
+  const { mutate: restart, isPending } = useMutation({
+    mutationFn: api.restartFromUpdateWindow,
+  });
+
   return (
     <main id="update-progress-page" data-tauri-drag-region>
-      <div className="header" data-tauri-drag-region>
-        <p className="title">Update in progress</p>
-        <p className="subtitle">Keeping your security up to date.</p>
-      </div>
-      {/* TODO(rive): replace the placeholder with the looping Rive animation from design */}
-      <div className="animation" data-tauri-drag-region></div>
-      <p className="footer" data-tauri-drag-region>
-        Once the update is complete, Defguard will launch automatically.
-      </p>
+      {state === 'failed' ? (
+        <UpdateFailed loading={isPending} onRestart={() => restart()} />
+      ) : (
+        <UpdateInProgress />
+      )}
     </main>
   );
 };

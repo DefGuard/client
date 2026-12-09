@@ -154,6 +154,8 @@ export const TauriCommand = {
   GetUpdateCapability: 'get_update_capability',
   TakeUpdateResult: 'take_update_result',
   OpenUpdatePage: 'open_update_page',
+  GetUpdateWindowState: 'get_update_window_state',
+  RestartFromUpdateWindow: 'restart_from_update_window',
   GetClientBuildVersion: 'get_client_build_version',
   OpenLink: 'open_link',
   StartGlobalLogWatcher: 'start_global_logwatcher',
@@ -216,6 +218,7 @@ export const TauriEvent = {
   UpdateStateChanged: 'update-state-changed',
   OpenUpdatePage: 'open-update-page',
   UpdateFinished: 'update-finished',
+  UpdateWindowStateChanged: 'update-window-state-changed',
 } as const;
 
 export type TauriEventValue = (typeof TauriEvent)[keyof typeof TauriEvent];
@@ -456,6 +459,9 @@ export type UpdateState =
   | { stage: 'verifying'; version: string }
   | { stage: 'installing'; version: string }
   | { stage: 'failed'; message: string; retryable: boolean };
+
+/** Mirrors `UpdateWindowState` in src-tauri/src/update_window.rs. */
+export type UpdateWindowState = 'in_progress' | 'failed';
 
 export type UpdateCapability = {
   supported: boolean;

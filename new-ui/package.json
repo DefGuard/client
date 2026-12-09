@@ -17,6 +17,8 @@
     "@chenglou/pretext": "1.0.0",
     "@floating-ui/react": "^0.27.20",
     "@fluentui/keyboard-keys": "^9.0.10",
+    "@rive-app/canvas": "2.57.0",
+    "@rive-app/react-canvas": "4.42.0",
     "@stablelib/base64": "^2.0.2",
     "@stablelib/x25519": "^2.0.1",
     "@tanstack/react-form": "^1.33.6",

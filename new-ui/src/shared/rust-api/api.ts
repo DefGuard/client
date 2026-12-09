@@ -41,6 +41,7 @@ import type {
   UpdateResult,
   UpdateState,
   UpdateTunnelRequest,
+  UpdateWindowState,
 } from './types';
 import { TauriCommand } from './types';
 
@@ -154,6 +155,12 @@ const takeUpdateResult = (): Promise<UpdateResult | null> =>
 
 /** Surfaces the full view on the update page. Callable from either window. */
 const openUpdatePage = (): Promise<void> => invoke(TauriCommand.OpenUpdatePage);
+
+const getUpdateWindowState = (): Promise<UpdateWindowState> =>
+  invoke(TauriCommand.GetUpdateWindowState);
+
+const restartFromUpdateWindow = (): Promise<void> =>
+  invoke(TauriCommand.RestartFromUpdateWindow);
 
 const getClientBuildVersion = (): Promise<string> =>
   invoke(TauriCommand.GetClientBuildVersion);
@@ -425,6 +432,8 @@ export const api = {
   getUpdateCapability,
   takeUpdateResult,
   openUpdatePage,
+  getUpdateWindowState,
+  restartFromUpdateWindow,
   getClientBuildVersion,
   openLink,
   startGlobalLogWatcher,

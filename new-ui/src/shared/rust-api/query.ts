@@ -109,6 +109,11 @@ export const getUpdateStateQueryOptions = queryOptions({
   queryFn: () => api.getUpdateState(),
 });
 
+export const getUpdateWindowStateQueryOptions = queryOptions({
+  queryKey: ['update-window-state'] as const,
+  queryFn: () => api.getUpdateWindowState(),
+});
+
 export const getUpdateCapabilityQueryOptions = queryOptions({
   queryKey: ['update-capability'] as const,
   queryFn: () => api.getUpdateCapability(),

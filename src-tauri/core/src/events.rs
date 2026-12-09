@@ -37,6 +37,7 @@ pub enum EventKey {
     UpdateStateChanged,
     OpenUpdatePage,
     UpdateFinished,
+    UpdateWindowStateChanged,
 }
 
 impl From<EventKey> for &'static str {
@@ -77,6 +78,7 @@ impl From<EventKey> for &'static str {
             EventKey::UpdateStateChanged => "update-state-changed",
             EventKey::OpenUpdatePage => "open-update-page",
             EventKey::UpdateFinished => "update-finished",
+            EventKey::UpdateWindowStateChanged => "update-window-state-changed",
         }
     }
 }
