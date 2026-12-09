@@ -8,9 +8,8 @@ use defguard_client_core::{
     error::Error,
     proxy::post_with_headers,
 };
-use defguard_client_proto::defguard::enterprise::{
-    attestation::v2::{PossessionChallenge, PossessionChallengeSolution},
-    posture::v2::{DevicePostureCheckRequest, DevicePostureCheckResponse, DevicePostureData},
+use defguard_client_proto::defguard::enterprise::posture::v2::{
+    DevicePostureCheckRequest, DevicePostureCheckResponse, DevicePostureData,
 };
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
@@ -19,8 +18,10 @@ use serde::Deserialize;
 use crate::inspector::{device_posture_data, DiskEncryptionTarget};
 
 mod possession;
+mod proof;
 
 pub use possession::solve_possession_challenge;
+use proof::authorize_with_proof;
 
 #[cfg(test)]
 mod tests;
@@ -100,48 +101,6 @@ pub async fn authorize_service_location(
     }
     info!("Posture check approved for location {location_id}");
     Ok((!response.preshared_key.is_empty()).then_some(response.preshared_key))
-}
-
-async fn authorize_with_proof(
-    proxy_url: &str,
-    mut request: DevicePostureCheckRequest,
-    solve: impl AsyncFnOnce(PossessionChallenge) -> Result<PossessionChallengeSolution, Error>,
-) -> Result<Option<String>, Error> {
-    let location_id = request.location_id;
-    debug!("Authorizing posture session for location {location_id}");
-    let result = async {
-        let url = posture_url(proxy_url)?;
-        let mut response = send_posture_request(&url, &request).await?;
-        if let Some(challenge) = response.possession_challenge {
-            // Core withholds the PSK while proof is pending. A response carrying both is invalid.
-            if !response.preshared_key.is_empty()
-                || challenge.challenge_id.is_empty()
-                || challenge.data.is_empty()
-            {
-                return Err(Error::PostureCheckFailed(
-                    "Invalid device identity challenge".into(),
-                ));
-            }
-            // Core binds the challenge to the original posture data. Change only the solution.
-            debug!("Answering device identity challenge for location {location_id}");
-            request.possession_challenge_solution = Some(solve(challenge).await?);
-            info!("Built device identity proof for location {location_id}");
-            response = send_posture_request(&url, &request).await?;
-            // Each attempt answers at most one challenge. Stop if Core asks for another proof.
-            if response.possession_challenge.is_some() {
-                return Err(Error::PostureCheckFailed(
-                    "Core returned a second device identity challenge".into(),
-                ));
-            }
-        }
-        Ok((!response.preshared_key.is_empty()).then_some(response.preshared_key))
-    }
-    .await;
-    match &result {
-        Ok(_) => info!("Posture check approved for location {location_id}"),
-        Err(error) => log_posture_failure(location_id, error),
-    }
-    result
 }
 
 fn log_posture_failure(location_id: Id, error: &Error) {
