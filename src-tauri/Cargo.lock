@@ -1822,6 +1822,7 @@ name = "defguard-client-posture"
 version = "2.3.0"
 dependencies = [
  "defguard-client-core",
+ "defguard-client-device-identity",
  "defguard-client-proto",
  "log",
  "reqwest 0.13.5",
