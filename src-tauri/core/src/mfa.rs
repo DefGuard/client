@@ -16,7 +16,10 @@ use defguard_client_proto::defguard::{
         MfaRemoteRejectionReason, MfaStartRejectionReason, MfaStepRejection, MfaStepResult,
         MfaStepStarted,
     },
-    enterprise::posture::v2::DevicePostureData,
+    enterprise::{
+        attestation::v2::{PossessionChallenge, PossessionChallengeSolution},
+        posture::v2::DevicePostureData,
+    },
 };
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{Response, StatusCode, Url};
@@ -290,10 +293,14 @@ fn started_step(step: MfaStepStarted) -> Result<MfaStepStartResponse, MfaError> 
 }
 
 /// Start an MFA session using the persisted contract selected by the caller.
+/// Starts MFA and answers at most one possession challenge using the caller's solver.
 pub async fn mfa_start(
     contract: MfaContract,
     proxy_url: Url,
     request: MfaStartRequest,
+    solve: impl AsyncFnOnce(
+        PossessionChallenge,
+    ) -> Result<PossessionChallengeSolution, crate::error::Error>,
 ) -> Result<MfaStartResponse, MfaError> {
     let Some(first_method) = request.selected_methods.first().copied() else {
         return Err(MfaError::Other {
@@ -311,8 +318,7 @@ pub async fn mfa_start(
         .map(|method| *method as i32)
         .collect::<Vec<_>>();
     let url = route_url(&proxy_url, contract, MfaRoute::Start)?;
-    let client = http_client();
-    let mut builder = match contract {
+    match contract {
         MfaContract::Legacy => {
             #[allow(deprecated)]
             let request = ClientMfaStartRequest {
@@ -321,36 +327,14 @@ pub async fn mfa_start(
                 method: first_method as i32,
                 posture_data: request.posture_data,
             };
-            client.post(url).json(&request)
-        }
-        MfaContract::MultiStep => {
-            let request = MfaFlowStartRequest {
-                location_id: request.location_id,
-                pubkey: request.pubkey,
-                posture_data: request.posture_data,
-                selected_methods: selected_methods.clone(),
-                possession_challenge_solution: None,
-            };
-            client.post(url).json(&request)
-        }
-    };
-    for (key, value) in standard_headers() {
-        builder = builder.header(key, value);
-    }
-    let response = builder.send().await.map_err(|e| MfaError::NetworkError {
-        message: format!("Failed to reach proxy: {e}"),
-    })?;
-    let response = match check_mfa_response(response).await {
-        Ok(response) => response,
-        Err(err) => return Err(rewrap_mobile_start_error(first_method as i32, err)),
-    };
-
-    match contract {
-        MfaContract::Legacy => {
             let response: ClientMfaStartResponse =
-                response.json().await.map_err(|e| MfaError::Other {
-                    message: format!("Invalid MFA start response: {e}"),
-                })?;
+                send_mfa_start(http_client().post(url).json(&request), first_method as i32)
+                    .await?
+                    .json()
+                    .await
+                    .map_err(|e| MfaError::Other {
+                        message: format!("Invalid MFA start response: {e}"),
+                    })?;
             if response.token.is_empty() {
                 return Err(MfaError::Other {
                     message: "MFA start response did not include a token".into(),
@@ -366,10 +350,35 @@ pub async fn mfa_start(
             })
         }
         MfaContract::MultiStep => {
-            let response: MfaFlowStartResponse =
-                response.json().await.map_err(|e| MfaError::Other {
-                    message: format!("Invalid MFA flow start response: {e}"),
+            let mut request = MfaFlowStartRequest {
+                location_id: request.location_id,
+                pubkey: request.pubkey,
+                posture_data: request.posture_data,
+                selected_methods: selected_methods.clone(),
+                possession_challenge_solution: None,
+            };
+            let mut response = send_mfa_flow_start(&url, &request, first_method as i32).await?;
+            if let Some(mfa_flow_start_response::Outcome::PossessionChallenge(challenge)) =
+                response.outcome
+            {
+                if challenge.challenge_id.is_empty() || challenge.data.is_empty() {
+                    return Err(MfaError::Other {
+                        message: "Invalid device identity challenge".into(),
+                    });
+                }
+                // Core binds the challenge to the original posture data and ordered MFA plan.
+                let location_id = request.location_id;
+                debug!("Answering device identity challenge for MFA location {location_id}");
+                let solution = solve(challenge).await.map_err(|error| {
+                    error!("Could not build device identity proof for MFA location {location_id}");
+                    MfaError::Other {
+                        message: error.to_string(),
+                    }
                 })?;
+                info!("Built device identity proof for MFA location {location_id}");
+                request.possession_challenge_solution = Some(solution);
+                response = send_mfa_flow_start(&url, &request, first_method as i32).await?;
+            }
             let accepted = match response.outcome {
                 Some(mfa_flow_start_response::Outcome::Accepted(accepted)) => accepted,
                 Some(mfa_flow_start_response::Outcome::Rejected(rejected)) => {
@@ -389,9 +398,7 @@ pub async fn mfa_start(
                 }
                 Some(mfa_flow_start_response::Outcome::PossessionChallenge(_)) => {
                     return Err(MfaError::Other {
-                        message: "Core requires a device identity proof, which this client does \
-                            not support yet"
-                            .into(),
+                        message: "Core returned a second device identity challenge".into(),
                     });
                 }
                 None => {
@@ -414,6 +421,35 @@ pub async fn mfa_start(
             })
         }
     }
+}
+
+async fn send_mfa_start(
+    mut builder: reqwest::RequestBuilder,
+    first_method: i32,
+) -> Result<Response, MfaError> {
+    for (key, value) in standard_headers() {
+        builder = builder.header(key, value);
+    }
+    let response = builder.send().await.map_err(|e| MfaError::NetworkError {
+        message: format!("Failed to reach proxy: {e}"),
+    })?;
+    check_mfa_response(response)
+        .await
+        .map_err(|error| rewrap_mobile_start_error(first_method, error))
+}
+
+async fn send_mfa_flow_start(
+    url: &Url,
+    request: &MfaFlowStartRequest,
+    first_method: i32,
+) -> Result<MfaFlowStartResponse, MfaError> {
+    send_mfa_start(http_client().post(url.clone()).json(request), first_method)
+        .await?
+        .json()
+        .await
+        .map_err(|error| MfaError::Other {
+            message: format!("Invalid MFA flow start response: {error}"),
+        })
 }
 
 fn rejection_message(rejection: &MfaStepRejection, selected_method: Option<i32>) -> String {

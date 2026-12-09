@@ -29,7 +29,7 @@ use defguard_client_proto::defguard::{
     client::v1::ProvePossessionRequest, enterprise::attestation::v2::SignatureAlgorithm,
 };
 
-pub(super) async fn solve(
+pub async fn solve_possession_challenge(
     instance_id: Id,
     challenge: PossessionChallenge,
 ) -> Result<PossessionChallengeSolution, Error> {

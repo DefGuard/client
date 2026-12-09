@@ -2294,13 +2294,17 @@ async fn begin_mfa_step(
     proxy_url: Url,
     method: MfaMethod,
     input: MfaBeginStepInput,
+    instance_id: Id,
 ) -> Result<MfaBeginStepResponse, mfa::MfaError> {
     if method == MfaMethod::Fido2 {
         ensure_fido2_supported(contract)?;
     }
     match input {
         MfaBeginStepInput::Start(request) => {
-            let response = mfa::mfa_start(contract, proxy_url, *request).await?;
+            let response = mfa::mfa_start(contract, proxy_url, *request, async move |challenge| {
+                defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
+            })
+            .await?;
             Ok(MfaBeginStepResponse {
                 token: response.token,
                 challenge: response.first_step.challenge,
@@ -2404,17 +2408,18 @@ pub async fn mfa_begin_step(
         MfaBeginStepInput::Start(Box::new(request))
     };
 
-    let response = match begin_mfa_step(contract, proxy_url.clone(), method, input).await {
-        Ok(response) => response,
-        Err(error) => {
-            if mfa_error_is_terminal(&error) {
-                if let (Some(token), Some(route)) = (token.as_deref(), existing.as_ref()) {
-                    forget_mfa_auth_session_if_current(&state, token, route);
+    let response =
+        match begin_mfa_step(contract, proxy_url.clone(), method, input, instance_id).await {
+            Ok(response) => response,
+            Err(error) => {
+                if mfa_error_is_terminal(&error) {
+                    if let (Some(token), Some(route)) = (token.as_deref(), existing.as_ref()) {
+                        forget_mfa_auth_session_if_current(&state, token, route);
+                    }
                 }
+                return Err(err_to_json(error));
             }
-            return Err(err_to_json(error));
-        }
-    };
+        };
     if let (Some(token), Some(route)) = (token_to_replace.as_deref(), existing.as_ref()) {
         forget_mfa_auth_session_if_current(&state, token, route);
     }
@@ -2828,7 +2833,14 @@ async fn fido2_challenge(
                 .map_err(|message| mfa::MfaError::Other { message })?,
         )),
     };
-    let response = begin_mfa_step(contract, proxy_url.clone(), MfaMethod::Fido2, input).await?;
+    let response = begin_mfa_step(
+        contract,
+        proxy_url.clone(),
+        MfaMethod::Fido2,
+        input,
+        instance_id,
+    )
+    .await?;
 
     // A missing challenge means Edge did not recognize this as a FIDO2 step.
     let challenge = response.challenge.ok_or_else(|| mfa::MfaError::Other {
@@ -3977,6 +3989,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap();
@@ -4007,6 +4020,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Fido2,
             MfaBeginStepInput::Start(Box::new(start_request_with_method(MfaMethod::Fido2))),
+            1,
         )
         .await
         .unwrap();
@@ -4033,6 +4047,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Fido2,
             MfaBeginStepInput::Start(Box::new(start_request_with_method(MfaMethod::Fido2))),
+            1,
         )
         .await
         .unwrap_err();
@@ -4063,6 +4078,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap();
@@ -4097,6 +4113,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap_err();
@@ -4119,6 +4136,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Email,
             MfaBeginStepInput::Continue("token-2".into()),
+            1,
         )
         .await
         .unwrap();
@@ -4144,6 +4162,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Continue("token-1".into()),
+            1,
         )
         .await
         .unwrap_err();

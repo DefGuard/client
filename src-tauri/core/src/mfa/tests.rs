@@ -5,7 +5,6 @@ use defguard_client_proto::defguard::client_types::{
     MfaFlowStepFinishRequest, MfaFlowStepFinishResponse, MfaFlowStepStartResponse,
     MfaSignatureChallenge, MfaStepRejection, MfaStepResult, MfaStepStarted,
 };
-use defguard_client_proto::defguard::enterprise::attestation::v2::PossessionChallenge;
 use reqwest::Url;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -33,8 +32,19 @@ fn mock_url(server: &MockServer) -> Url {
     Url::parse(&server.uri()).expect("MockServer URI should be valid")
 }
 
+async fn start_without_possession(
+    contract: MfaContract,
+    proxy_url: Url,
+    request: MfaStartRequest,
+) -> Result<MfaStartResponse, MfaError> {
+    super::mfa_start(contract, proxy_url, request, async |_| {
+        panic!("a start without a challenge must not invoke the solver")
+    })
+    .await
+}
+
 async fn mfa_start(proxy_url: Url, request: MfaStartRequest) -> Result<MfaStartResponse, MfaError> {
-    super::mfa_start(MfaContract::Legacy, proxy_url, request).await
+    start_without_possession(MfaContract::Legacy, proxy_url, request).await
 }
 
 async fn mfa_finish_code(
@@ -176,7 +186,7 @@ async fn test_mfa_start_rejects_fido2_for_legacy_contract() {
 
     let mut request = start_request();
     request.selected_methods = vec![MfaMethod::Fido2];
-    let err = super::mfa_start(MfaContract::Legacy, mock_url(&server), request)
+    let err = start_without_possession(MfaContract::Legacy, mock_url(&server), request)
         .await
         .unwrap_err();
 
@@ -208,9 +218,10 @@ async fn test_mfa_start_selects_multi_step_route_from_contract() {
         .mount(&server)
         .await;
 
-    let response = super::mfa_start(MfaContract::MultiStep, mock_url(&server), start_request())
-        .await
-        .unwrap();
+    let response =
+        start_without_possession(MfaContract::MultiStep, mock_url(&server), start_request())
+            .await
+            .unwrap();
     assert_eq!(response.token, "flow-token");
     assert_eq!(
         response.first_step.step_attempt_id.as_deref(),
@@ -224,28 +235,87 @@ async fn test_mfa_start_selects_multi_step_route_from_contract() {
 }
 
 #[tokio::test]
-async fn test_mfa_start_rejects_unimplemented_possession_challenge() {
+async fn test_mfa_start_retries_with_proof_and_unchanged_request() {
+    use wiremock::matchers::body_json;
+
     let server = MockServer::start().await;
-    let response = MfaFlowStartResponse {
-        outcome: Some(mfa_flow_start_response::Outcome::PossessionChallenge(
-            PossessionChallenge {
-                challenge_id: "proof-required".into(),
-                data: vec![1, 2, 3],
-                expires_at: 1_800_000_000,
+    let challenge = PossessionChallenge {
+        challenge_id: "proof-required".into(),
+        data: vec![1, 2, 3],
+        expires_at: 1_800_000_000,
+    };
+    let request = MfaFlowStartRequest {
+        location_id: 1,
+        pubkey: "pk".into(),
+        posture_data: Some(DevicePostureData {
+            os_type: "linux".into(),
+            ..Default::default()
+        }),
+        selected_methods: vec![MfaMethod::Totp as i32, MfaMethod::Fido2 as i32],
+        possession_challenge_solution: None,
+    };
+    use defguard_client_proto::defguard::enterprise::attestation::v2::{
+        possession_challenge_solution, Signature, SignatureAlgorithm,
+    };
+    let proof = PossessionChallengeSolution {
+        identity_id: "identity".into(),
+        challenge_id: challenge.challenge_id.clone(),
+        result: Some(possession_challenge_solution::Result::Signature(
+            Signature {
+                algorithm: SignatureAlgorithm::EcdsaSha256 as i32,
+                signature: vec![1, 2, 3],
             },
         )),
     };
+    let mut retry = request.clone();
+    retry.possession_challenge_solution = Some(proof.clone());
     Mock::given(method("POST"))
         .and(path("/api/v1/mfa-flow/start"))
+        .and(body_json(&request))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::to_value(response).unwrap()),
+            ResponseTemplate::new(200).set_body_json(MfaFlowStartResponse {
+                outcome: Some(mfa_flow_start_response::Outcome::PossessionChallenge(
+                    challenge.clone(),
+                )),
+            }),
         )
         .expect(1)
         .mount(&server)
         .await;
-    let result = super::mfa_start(MfaContract::MultiStep, mock_url(&server), start_request()).await;
-    assert!(
-        matches!(result, Err(MfaError::Other { message }) if message.contains("requires a device identity proof"))
+    Mock::given(method("POST"))
+        .and(path("/api/v1/mfa-flow/start"))
+        .and(body_json(retry))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(flow_start_response_json(
+                "mfa-token",
+                "attempt-1",
+                "challenge-1",
+            )),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let response = super::mfa_start(
+        MfaContract::MultiStep,
+        mock_url(&server),
+        MfaStartRequest {
+            location_id: request.location_id,
+            pubkey: request.pubkey,
+            posture_data: request.posture_data,
+            selected_methods: vec![MfaMethod::Totp, MfaMethod::Fido2],
+        },
+        async |received| {
+            assert_eq!(received, challenge);
+            Ok(proof)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.token, "mfa-token");
+    assert_eq!(
+        response.first_step.step_attempt_id.as_deref(),
+        Some("attempt-1")
     );
     server.verify().await;
 }
@@ -480,7 +550,7 @@ async fn test_mfa_flow_rejection_keeps_mobile_guidance() {
         selected_methods: vec![MfaMethod::MobileApprove],
         ..start_request()
     };
-    match super::mfa_start(MfaContract::MultiStep, mock_url(&server), request)
+    match start_without_possession(MfaContract::MultiStep, mock_url(&server), request)
         .await
         .unwrap_err()
     {
@@ -510,7 +580,7 @@ async fn test_mfa_flow_rejection_non_mobile_step_stays_generic() {
         .await;
 
     let request = start_request();
-    match super::mfa_start(MfaContract::MultiStep, mock_url(&server), request)
+    match start_without_possession(MfaContract::MultiStep, mock_url(&server), request)
         .await
         .unwrap_err()
     {
@@ -1385,7 +1455,7 @@ async fn test_mfa_flow_start_reads_fido2_credential_ids() {
         .mount(&server)
         .await;
 
-    let info = super::mfa_start(MfaContract::MultiStep, mock_url(&server), start_request())
+    let info = start_without_possession(MfaContract::MultiStep, mock_url(&server), start_request())
         .await
         .unwrap();
     assert_eq!(info.first_step.challenge.as_deref(), Some("chal"));
