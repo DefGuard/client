@@ -11,7 +11,7 @@ use defguard_client_common::{find_free_tcp_port, get_interface_name};
 #[cfg(windows)]
 use defguard_client_core::connection::active_connections::find_connection;
 #[cfg(target_os = "macos")]
-use defguard_client_core::connection::apple::tunnel_stats;
+use defguard_client_core::connection::apple::{run_blocking, tunnel_stats};
 use defguard_client_core::connection::{bring_up, ConnectionTarget};
 #[cfg(not(target_os = "macos"))]
 use defguard_client_core::{
@@ -141,7 +141,9 @@ pub(crate) async fn stats_handler(id: Id, connection_type: ConnectionType) {
         debug!("Waiting for the next stats collection interval for ID {id} and connection type {connection_type:?}");
         interval.tick().await;
 
-        let stats = tunnel_stats(id, &connection_type);
+        let stats = run_blocking(move || tunnel_stats(id, &connection_type))
+            .await
+            .flatten();
         let Some(stats) = stats else {
             continue;
         };
