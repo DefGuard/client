@@ -28,6 +28,16 @@ fn transient(err: impl ToString) -> UpdateFailure {
     }
 }
 
+/// Signature, release and platform errors fail the same way on every try.
+fn plugin_failure(err: tauri_plugin_updater::Error) -> UpdateFailure {
+    use tauri_plugin_updater::Error;
+
+    UpdateFailure {
+        retryable: matches!(err, Error::Network(_) | Error::Reqwest(_) | Error::Io(_)),
+        message: err.to_string(),
+    }
+}
+
 pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     if !has_pubkey(app) {
         return Err(fatal("Automatic updates are unavailable in this build"));
@@ -48,7 +58,7 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
         .map_err(|err| fatal(err.to_string()))?
         .check()
         .await
-        .map_err(transient)?
+        .map_err(plugin_failure)?
         .ok_or_else(|| fatal("Already running the latest version"))?;
 
     let version = update.version.clone();
@@ -63,8 +73,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     );
     let mut downloaded = 0;
     let mut last_report = Instant::now();
-    update
-        .download_and_install(
+    // on_download_finish runs before the plugin checks the signature
+    let bundle = update
+        .download(
             |chunk, total| {
                 downloaded += chunk as u64;
                 if last_report.elapsed() < PROGRESS_INTERVAL {
@@ -83,14 +94,21 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
             || {
                 set_state(
                     app,
-                    UpdateState::Installing {
+                    UpdateState::Verifying {
                         version: version.clone(),
                     },
                 );
             },
         )
         .await
-        .map_err(transient)?;
+        .map_err(plugin_failure)?;
+    set_state(
+        app,
+        UpdateState::Installing {
+            version: version.clone(),
+        },
+    );
+    update.install(bundle).map_err(plugin_failure)?;
     info!("Installed version {version}, restarting the application.");
     app.restart();
 }

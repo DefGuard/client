@@ -21,11 +21,11 @@ mod unsupported;
 pub mod windows;
 
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
-use macos as platform;
+use self::macos as platform;
 #[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
-use unsupported as platform;
+use self::unsupported as platform;
 #[cfg(windows)]
-use windows as platform;
+use self::windows as platform;
 
 #[cfg(test)]
 mod tests;
