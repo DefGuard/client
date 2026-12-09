@@ -266,6 +266,7 @@ fn mfa_error_is_terminal(error: &mfa::MfaError) -> bool {
         mfa::MfaError::Cancelled
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Other { .. } => true,

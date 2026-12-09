@@ -72,6 +72,9 @@ pub enum MfaError {
     #[error("Posture check failed: {message}")]
     PostureRejected { message: String },
 
+    #[error("Could not prove device identity: {message}")]
+    DeviceProofFailed { message: String },
+
     #[error("{message}")]
     AttemptLimit { message: String },
 
@@ -373,8 +376,13 @@ pub async fn mfa_start(
                 debug!("Answering device identity challenge for MFA location {location_id}");
                 let solution = solve(challenge).await.map_err(|error| {
                     error!("Could not build device identity proof for MFA location {location_id}");
-                    MfaError::Other {
-                        message: error.to_string(),
+                    match error {
+                        crate::error::Error::PostureCheckFailed(message) => {
+                            MfaError::DeviceProofFailed { message }
+                        }
+                        error => MfaError::Other {
+                            message: error.to_string(),
+                        },
                     }
                 })?;
                 info!("Built device identity proof for MFA location {location_id}");

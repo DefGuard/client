@@ -321,6 +321,55 @@ async fn test_mfa_start_retries_with_proof_and_unchanged_request() {
 }
 
 #[tokio::test]
+async fn test_mfa_start_distinguishes_proof_failure_from_internal_error() {
+    use crate::error::Error;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/mfa-flow/start"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(MfaFlowStartResponse {
+                outcome: Some(mfa_flow_start_response::Outcome::PossessionChallenge(
+                    PossessionChallenge {
+                        challenge_id: "proof-required".into(),
+                        data: vec![1, 2, 3],
+                        expires_at: 1_800_000_000,
+                    },
+                )),
+            }),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let local_failure = super::mfa_start(
+        MfaContract::MultiStep,
+        mock_url(&server),
+        start_request(),
+        async |_| Err(Error::PostureCheckFailed("Missing device identity".into())),
+    )
+    .await;
+    assert!(
+        matches!(local_failure, Err(MfaError::DeviceProofFailed { message })
+        if message == "Missing device identity")
+    );
+
+    let internal_failure = super::mfa_start(
+        MfaContract::MultiStep,
+        mock_url(&server),
+        start_request(),
+        async |_| {
+            Err(Error::InternalError(
+                "Could not read the enrolled device identity".into(),
+            ))
+        },
+    )
+    .await;
+    assert!(matches!(internal_failure, Err(MfaError::Other { .. })));
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn test_mfa_step_start_returns_typed_fido2_challenge() {
     let server = MockServer::start().await;
     let body = serde_json::to_value(MfaFlowStepStartResponse {

@@ -53,6 +53,7 @@ fn into_cli(err: mfa::MfaError) -> CliError {
         | mfa::MfaError::Other { .. } => CliError::Other(msg),
         mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Timeout => CliError::MfaFailed(msg),
