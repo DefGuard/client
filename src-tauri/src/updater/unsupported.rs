@@ -11,7 +11,7 @@ pub(super) async fn run(_app: &AppHandle) -> Result<(), UpdateFailure> {
     })
 }
 
-pub(super) async fn take_result(_app: &AppHandle) -> Option<UpdateResult> {
+pub(super) async fn last_result() -> Option<UpdateResult> {
     None
 }
 

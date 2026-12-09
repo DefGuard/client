@@ -11,10 +11,10 @@ use defguard_client_core::{
     connection::daemon_client::DAEMON_CLIENT,
     proto::client::v1::{UpdateProgress, UpdateStage},
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tonic::{Code, Status};
 
-use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState, Updater};
+use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState};
 
 pub mod update_window;
 
@@ -83,10 +83,7 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     })
 }
 
-pub(super) async fn take_result(app: &AppHandle) -> Option<UpdateResult> {
-    if !app.state::<Updater>().take_launched_after_update() {
-        return None;
-    }
+pub(super) async fn last_result() -> Option<UpdateResult> {
     let unknown = |message: String| UpdateResult {
         version: String::new(),
         succeeded: false,

@@ -41,7 +41,7 @@ use crate::{
     provisioning::handle_client_initialization,
     session_state::{self, PersistedSessionState},
     tray::{configure_tray_icon, setup_tray},
-    updater::{self, Updater},
+    updater::Updater,
     utils::{load_log_targets, DEFAULT_SERVICE_LOG_DIR},
     window_manager::*,
     LOG_FILENAME, UPDATED_ARG, VERSION,
@@ -364,7 +364,7 @@ pub fn run_app(launched_after_update: bool) {
             }
 
             #[cfg(all(target_os = "macos", feature = "macos_installer"))]
-            if updater::macos::has_pubkey(app.handle()) {
+            if crate::updater::macos::has_pubkey(app.handle()) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
@@ -498,7 +498,7 @@ pub fn run_app(launched_after_update: bool) {
             app.manage(state);
             app.manage(Updater::new(launched_after_update));
             #[cfg(windows)]
-            updater::windows::clean_up();
+            crate::updater::windows::clean_up();
 
             // Pre-build windows hidden so they can be shown/hidden without recreation.
             if let Err(e) = WindowManager::build_tray_window(app_handle) {

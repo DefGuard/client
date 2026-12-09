@@ -114,7 +114,7 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
 }
 
 /// The app restarts itself after a successful update, a failure is reported before that.
-pub(super) async fn take_result(_app: &AppHandle) -> Option<UpdateResult> {
+pub(super) async fn last_result() -> Option<UpdateResult> {
     None
 }
 

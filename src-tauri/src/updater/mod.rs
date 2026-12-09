@@ -186,7 +186,10 @@ pub fn start(app: &AppHandle) -> Result<(), Error> {
 
 /// The outcome of the update this client was relaunched after, reported once.
 pub async fn take_result(app: &AppHandle) -> Option<UpdateResult> {
-    platform::take_result(app).await
+    if !app.state::<Updater>().take_launched_after_update() {
+        return None;
+    }
+    platform::last_result().await
 }
 
 pub async fn capability(app: &AppHandle) -> UpdateCapability {
