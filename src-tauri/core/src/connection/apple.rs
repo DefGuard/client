@@ -2,18 +2,18 @@
 
 use std::{
     collections::HashMap,
-    hint::spin_loop,
     ptr::NonNull,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, channel, Receiver, RecvTimeoutError, Sender},
         Arc, LazyLock, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const OBSERVER_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 const STATS_TIMEOUT: Duration = Duration::from_secs(2);
+const MANAGER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::ProtocolObject};
@@ -97,7 +97,13 @@ pub fn observer_thread(
                     continue;
                 }
 
-                let manager = manager_for_key_and_value(key, value).unwrap();
+                let Some(manager) = manager_for_key_and_value(key, value) else {
+                    warn!(
+                        "No manager found for key: {key}, value: {value}, skipping observer \
+                        registration"
+                    );
+                    continue;
+                };
                 let connection = unsafe { manager.connection() };
                 let observer = create_observer(&connection);
 
@@ -137,15 +143,46 @@ pub fn observer_thread(
     debug!("Exiting VPN connection observer thread");
 }
 
+/// Run a blocking NetworkExtension call, such as [`tunnel_stats`] or a manager lookup, on tokio's
+/// blocking pool. These calls wait for a completion handler on the main run loop; on a tokio
+/// worker they would hold the worker until then, starving other async tasks.
+/// Returns `None` if the call panicked.
+pub async fn run_blocking<T, F>(call: F) -> Option<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(call).await {
+        Ok(value) => Some(value),
+        Err(err) => {
+            error!("Blocking NetworkExtension call failed: {err}");
+            None
+        }
+    }
+}
+
 /// Run [`NSRunLoop`] until semaphore becomes `true`.
 pub fn spawn_runloop_and_wait_for(semaphore: &Arc<AtomicBool>) {
+    run_runloop_until(semaphore, None);
+}
+
+/// Run [`NSRunLoop`] until semaphore becomes `true` or `timeout` passes.
+/// Returns `true` if the semaphore was set in time.
+pub fn spawn_runloop_and_wait_at_most(semaphore: &Arc<AtomicBool>, timeout: Duration) -> bool {
+    run_runloop_until(semaphore, Some(Instant::now() + timeout))
+}
+
+fn run_runloop_until(semaphore: &Arc<AtomicBool>, deadline: Option<Instant>) -> bool {
     const ONE_SECOND: f64 = 1.;
     let run_loop = NSRunLoop::currentRunLoop();
     let mut date = NSDate::dateWithTimeIntervalSinceNow(ONE_SECOND);
     loop {
         run_loop.runUntilDate(&date);
         if semaphore.load(Ordering::Acquire) {
-            break;
+            return true;
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return false;
         }
         date = date.dateByAddingTimeInterval(ONE_SECOND);
     }
@@ -320,15 +357,20 @@ pub fn manager_for_key_and_value(
     let key_string = NSString::from_str(key);
     let (tx, rx) = channel();
 
+    // Every path must reply, as `handler` keeps the sender alive until this function returns, so
+    // a missing reply would only end with the timeout. Send errors are ignored: once the receiver
+    // timed out nobody is listening, and a panic must not unwind into Objective-C.
     let handler = RcBlock::new(
         move |managers_ptr: *mut NSArray<NETunnelProviderManager>, error_ptr: *mut NSError| {
             if !error_ptr.is_null() {
                 error!("Failed to load tunnel provider managers.");
+                let _ = tx.send(None);
                 return;
             }
 
             let Some(managers) = (unsafe { managers_ptr.as_ref() }) else {
                 error!("No managers");
+                let _ = tx.send(None);
                 return;
             };
 
@@ -336,20 +378,28 @@ pub fn manager_for_key_and_value(
                 if let Some(id) = id_from_manager(&manager, &key_string) {
                     if id == value {
                         // This is the manager we were looking for.
-                        tx.send(Some(manager)).expect("Sender is dead");
+                        let _ = tx.send(Some(manager));
                         return;
                     }
                 }
             }
 
-            tx.send(None).expect("Sender is dead");
+            let _ = tx.send(None);
         },
     );
     unsafe {
         NETunnelProviderManager::loadAllFromPreferencesWithCompletionHandler(&handler);
     }
 
-    rx.recv().expect("Receiver is dead")
+    // The completion handler runs on the main run loop, so waiting without a limit while the main
+    // thread waits on us would freeze the app.
+    match rx.recv_timeout(MANAGER_LOOKUP_TIMEOUT) {
+        Ok(manager) => manager,
+        Err(err) => {
+            warn!("No tunnel provider managers loaded for {key} {value}: {err}");
+            None
+        }
+    }
 }
 
 /// Synchronize locations and tunnels with system settings.
@@ -400,17 +450,19 @@ pub async fn sync_locations_and_tunnels(mtu: Option<u32>) -> Result<(), sqlx::Er
     all_location_ids.sort_unstable();
     all_tunnel_ids.sort_unstable();
 
-    let spinlock = Arc::new(AtomicBool::new(false));
-    let spinlock_clone = Arc::clone(&spinlock);
+    // Same contract as in `manager_for_key_and_value`: reply on every path, ignore send errors.
+    let (tx, rx) = channel();
     let handler = RcBlock::new(
         move |managers_ptr: *mut NSArray<NETunnelProviderManager>, error_ptr: *mut NSError| {
             if !error_ptr.is_null() {
                 error!("Failed to load tunnel provider managers.");
+                let _ = tx.send(());
                 return;
             }
 
             let Some(managers) = (unsafe { managers_ptr.as_ref() }) else {
                 error!("No managers");
+                let _ = tx.send(());
                 return;
             };
 
@@ -432,15 +484,16 @@ pub async fn sync_locations_and_tunnels(mtu: Option<u32>) -> Result<(), sqlx::Er
                 unsafe { manager.removeFromPreferencesWithCompletionHandler(None) };
             }
 
-            spinlock_clone.store(true, Ordering::Release);
+            let _ = tx.send(());
         },
     );
     unsafe {
         NETunnelProviderManager::loadAllFromPreferencesWithCompletionHandler(&handler);
     }
 
-    while !spinlock.load(Ordering::Acquire) {
-        spin_loop();
+    if let Err(err) = rx.recv_timeout(MANAGER_LOOKUP_TIMEOUT) {
+        warn!("Skipped removing unknown configurations from system settings: {err}");
+        return Ok(());
     }
 
     debug!("Removed unknown configurations from system settings.");
@@ -450,7 +503,44 @@ pub async fn sync_locations_and_tunnels(mtu: Option<u32>) -> Result<(), sqlx::Er
 
 #[cfg(test)]
 mod tests {
-    use super::Stats;
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::{Duration, Instant},
+    };
+
+    use super::{spawn_runloop_and_wait_at_most, Stats};
+
+    #[test]
+    fn test_wait_at_most_returns_once_semaphore_is_set() {
+        let semaphore = Arc::new(AtomicBool::new(false));
+        let semaphore_clone = Arc::clone(&semaphore);
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            semaphore_clone.store(true, Ordering::Release);
+        });
+
+        assert!(spawn_runloop_and_wait_at_most(
+            &semaphore,
+            Duration::from_secs(10)
+        ));
+        setter.join().unwrap();
+    }
+
+    #[test]
+    fn test_wait_at_most_gives_up_after_timeout() {
+        let semaphore = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+
+        assert!(!spawn_runloop_and_wait_at_most(
+            &semaphore,
+            Duration::from_millis(200)
+        ));
+        // The run loop wakes up at least once a second, so it may overshoot by up to that much.
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
 
     #[test]
     fn test_stats_deserialize_listen_port_and_keepalive() {

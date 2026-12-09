@@ -20,7 +20,10 @@ use std::{
     time::Duration,
 };
 
-use defguard_client_common::{PROGRAM_DATA_DIR, UPDATE_CHECK_PRODUCT, UPDATE_CHECK_URL, VERSION};
+use defguard_client_common::{
+    parse_release_version, PROGRAM_DATA_DIR, RELEASES_DOWNLOAD_URL, UPDATE_CHECK_PRODUCT,
+    UPDATE_CHECK_URL, VERSION,
+};
 use known_folders::{get_known_folder_path, KnownFolder};
 use reqwest::Client;
 use semver::Version;
@@ -52,7 +55,6 @@ use windows_sys::Win32::{
 
 use crate::win_util::{owned_by_local_system, pin_dir, to_wide, SecurityDescriptor};
 
-const DOWNLOAD_URL_BASE: &str = "https://github.com/DefGuard/client/releases/download";
 const MAX_PACKAGE_SIZE: u64 = 512 * 1024 * 1024;
 const POLICY_KEY: &str = r"SOFTWARE\Policies\Defguard";
 const POLICY_DISABLE_VALUE: &str = "DisableAutoUpdate";
@@ -159,7 +161,7 @@ async fn prepare_and_launch(guard: InProgressGuard) -> Result<String, UpdateErro
     let dir = UpdatesDir::recreate()?;
 
     let msi_name = format!("Defguard_{version}_{arch}_en-US.msi");
-    let url = format!("{DOWNLOAD_URL_BASE}/v{version}/{msi_name}");
+    let url = format!("{RELEASES_DOWNLOAD_URL}/v{version}/{msi_name}");
     let msi_path = dir.join(&msi_name);
     let file = download(&client, &url, &msi_path).await?;
 
@@ -247,19 +249,7 @@ async fn latest_version(client: &Client) -> Result<Version, UpdateError> {
         .await
         .map_err(check)?;
 
-    parse_release_version(&response.version)
-}
-
-/// The version ends up in a URL and a file name, so only accept a plain release version.
-fn parse_release_version(value: &str) -> Result<Version, UpdateError> {
-    let version = Version::parse(value)
-        .map_err(|err| UpdateError::Check(format!("invalid version {value}: {err}")))?;
-    if !version.pre.is_empty() || !version.build.is_empty() {
-        return Err(UpdateError::Check(format!(
-            "refusing to install pre-release version {version}"
-        )));
-    }
-    Ok(version)
+    parse_release_version(&response.version).map_err(UpdateError::Check)
 }
 
 /// Downloads the installer and returns a read-only handle that blocks writes by others.
@@ -617,32 +607,5 @@ fn relaunch_client() {
             DestroyEnvironmentBlock(environment);
         }
         CloseHandle(token);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_plain_release_versions() {
-        assert_eq!(
-            parse_release_version("2.4.0").unwrap(),
-            Version::new(2, 4, 0)
-        );
-    }
-
-    #[test]
-    fn rejects_versions_unsafe_for_urls_and_paths() {
-        for value in [
-            "2.4.0-rc1",
-            "2.4.0+build",
-            "2.4.0/../../x",
-            "v2.4.0",
-            "",
-            "2.4",
-        ] {
-            assert!(parse_release_version(value).is_err(), "accepted {value:?}");
-        }
     }
 }

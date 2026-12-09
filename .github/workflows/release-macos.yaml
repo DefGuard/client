@@ -84,6 +84,13 @@ jobs:
           sed -i '' "s,@BUILD_NUMBER@,${{ github.run_number }}," swift/extension/VPNExtension.xcodeproj/project.pbxproj
           sed -i '' "s,@BUILD_NUMBER@,${{ github.run_number }}," src-tauri/tauri.macos.conf.json
 
+      - name: Add updater public key
+        env:
+          UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          test -n "${UPDATER_PUBKEY}"
+          printf '{"plugins":{"updater":{"pubkey":"%s"}}}' "${UPDATER_PUBKEY}" > src-tauri/tauri.updater.conf.json
+
       - name: Build new UI
         run: |
           cd new-ui
@@ -106,11 +113,56 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_SIGNING_IDENTITY: "Developer ID Application: defguard sp. z o.o. (82GZ7KN29J)"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # https://github.com/tauri-apps/tauri-action/issues/1003
           TAURI_BUNDLER_DMG_IGNORE_CI: "false"
         with:
           tauriScript: cargo tauri
-          args: --ignore-version-mismatches --config src-tauri/tauri.dmg.conf.json --target universal-apple-darwin
+          args: --ignore-version-mismatches --config src-tauri/tauri.dmg.conf.json --config src-tauri/tauri.updater.conf.json --target universal-apple-darwin
+
+      - name: Write update manifest
+        if: inputs.upload_url != ''
+        run: |
+          BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle/macos
+          ARCHIVE=Defguard_${VERSION}_universal.app.tar.gz
+          mv ${BUNDLE}/Defguard.app.tar.gz ${ARCHIVE}
+          echo "UPDATE_ARCHIVE=${ARCHIVE}" >> ${GITHUB_ENV}
+          URL=https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/${ARCHIVE}
+          SIGNATURE=$(cat ${BUNDLE}/Defguard.app.tar.gz.sig)
+          # One universal archive for both architectures.
+          cat > latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "darwin-aarch64": { "url": "${URL}", "signature": "${SIGNATURE}" },
+              "darwin-x86_64": { "url": "${URL}", "signature": "${SIGNATURE}" }
+            }
+          }
+          EOF
+
+      - name: Upload update archive
+        if: inputs.upload_url != ''
+        uses: shogo82148/actions-upload-release-asset@9ee13965a8a51926f330b424693f25fcff8f2ef6 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ inputs.upload_url }}
+          asset_path: ${{ env.UPDATE_ARCHIVE }}
+          asset_content_type: application/gzip
+          overwrite: true
+
+      - name: Upload update manifest
+        if: inputs.upload_url != ''
+        uses: shogo82148/actions-upload-release-asset@9ee13965a8a51926f330b424693f25fcff8f2ef6 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ inputs.upload_url }}
+          asset_path: latest.json
+          asset_content_type: application/json
+          overwrite: true
 
       - name: Upload DMG
         if: inputs.upload_url != ''

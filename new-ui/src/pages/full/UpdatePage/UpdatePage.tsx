@@ -2,7 +2,6 @@ import './style.scss';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { error as logError } from '@tauri-apps/plugin-log';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { platform } from '@tauri-apps/plugin-os';
 import Markdown from 'react-markdown';
 import { Button } from '../../../shared/components/Button/Button';
 import { ButtonVariant } from '../../../shared/components/Button/types';
@@ -13,17 +12,18 @@ import { useUpdateAvailable } from '../../../shared/hooks/useUpdateAvailable';
 import { FullPage } from '../../../shared/layouts/FullPage/FullPage';
 import { Snackbar } from '../../../shared/providers/snackbar/snackbar';
 import { api } from '../../../shared/rust-api/api';
-import { getLatestAppVersionQueryOptions } from '../../../shared/rust-api/query';
+import {
+  getCanInstallUpdateQueryOptions,
+  getLatestAppVersionQueryOptions,
+} from '../../../shared/rust-api/query';
 import type { NewAppVersionInfo } from '../../../shared/rust-api/types';
 import { ThemeSpacing } from '../../../shared/types';
 import { isPresent } from '../../../shared/utils/isPresent';
 import upToDateBannerSrc from './assets/banner_up_to_date.png';
 import updateAvailableBannerSrc from './assets/banner_update_available.png';
 
-// The Windows service installs updates itself; elsewhere the user installs them manually.
-const canInstallInPlace = platform() === 'windows';
-
 const UpdateAvailable = ({ info }: { info: NewAppVersionInfo }) => {
+  const { data: canInstallInPlace = false } = useQuery(getCanInstallUpdateQueryOptions);
   const {
     mutate: startUpdate,
     isPending,

@@ -7,6 +7,7 @@
     "features": ["macos_installer"]
   },
   "bundle": {
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/macos/32x32.png",
       "icons/macos/128x128.png",
@@ -21,6 +22,11 @@
         "Library/SystemExtensions/net.defguard.VPNExtension.systemextension": "../swift/extension/build/Installer/VPNSystemExtension.systemextension"
       }
     },
-    "targets": ["dmg"]
+    "targets": ["app", "dmg"]
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true
+    }
   }
 }

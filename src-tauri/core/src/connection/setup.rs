@@ -292,7 +292,10 @@ pub async fn disconnect_interface(active_connection: &ActiveConnection) -> Resul
 
             #[cfg(target_os = "macos")]
             {
-                let result = location.stop_vpn_tunnel();
+                let stopped_location = location.clone();
+                let result = super::apple::run_blocking(move || stopped_location.stop_vpn_tunnel())
+                    .await
+                    .unwrap_or(false);
                 if !result {
                     error!("stop_tunnel() for location {} failed", location.name);
                     return Err(Error::InternalError("Error from tunnel".into()));
@@ -344,7 +347,10 @@ pub async fn disconnect_interface(active_connection: &ActiveConnection) -> Resul
 
             #[cfg(target_os = "macos")]
             {
-                let result = tunnel.stop_vpn_tunnel();
+                let stopped_tunnel = tunnel.clone();
+                let result = super::apple::run_blocking(move || stopped_tunnel.stop_vpn_tunnel())
+                    .await
+                    .unwrap_or(false);
                 if !result {
                     error!("stop_tunnel() for tunnel {} failed", tunnel.name);
                     return Err(Error::InternalError("Error from tunnel".into()));

@@ -198,6 +198,7 @@ objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 objc2-network-extension = "0.3"
 objc2-system-extensions = { version = "0.3", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-autostart = "2.7"
@@ -220,7 +221,11 @@ wmi.workspace = true
 # If you use cargo directly instead of tauri's cli you can use this feature flag to switch between tauri's `dev` and `build` modes.
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
-macos_installer = ["dep:dispatch2", "dep:objc2-system-extensions"]
+macos_installer = [
+  "dep:dispatch2",
+  "dep:objc2-system-extensions",
+  "dep:tauri-plugin-updater",
+]
 
 [dev-dependencies]
 tempfile.workspace = true
