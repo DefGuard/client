@@ -53,6 +53,7 @@ fn into_cli(err: mfa::MfaError) -> CliError {
         | mfa::MfaError::Other { .. } => CliError::Other(msg),
         mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Timeout => CliError::MfaFailed(msg),
@@ -380,6 +381,7 @@ async fn start_session(
 
     debug!("Starting MFA session for location {}", location.name);
     let contract = instance.mfa_contract;
+    let instance_id = instance.id;
     let start = mfa::mfa_start(
         contract,
         proxy_url.clone(),
@@ -388,6 +390,9 @@ async fn start_session(
             pubkey: wireguard_keys.pubkey,
             posture_data,
             selected_methods,
+        },
+        async move |challenge| {
+            defguard_client_posture::possession::solve(instance_id, challenge).await
         },
     )
     .await

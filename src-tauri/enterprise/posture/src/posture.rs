@@ -18,7 +18,7 @@ use serde::Deserialize;
 #[cfg(not(windows))]
 use crate::inspector::{device_posture_data, DiskEncryptionTarget};
 
-mod possession;
+pub mod possession;
 
 #[cfg(test)]
 mod tests;
