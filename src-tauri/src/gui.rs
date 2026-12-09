@@ -364,7 +364,7 @@ pub fn run_app(launched_after_update: bool) {
             }
 
             #[cfg(all(target_os = "macos", feature = "macos_installer"))]
-            if crate::self_update::has_pubkey(app.handle()) {
+            if updater::macos::has_pubkey(app.handle()) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
@@ -497,7 +497,8 @@ pub fn run_app(launched_after_update: bool) {
                 .with_session_state(persisted_session.into());
             app.manage(state);
             app.manage(Updater::new(launched_after_update));
-            updater::clean_up();
+            #[cfg(windows)]
+            updater::windows::clean_up();
 
             // Pre-build windows hidden so they can be shown/hidden without recreation.
             if let Err(e) = WindowManager::build_tray_window(app_handle) {

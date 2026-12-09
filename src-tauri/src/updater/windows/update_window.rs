@@ -5,22 +5,27 @@
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
-use defguard_client_core::proto::client::v1::UpdateOutcome;
+use defguard_client_core::{
+    connection::daemon_client::DAEMON_CLIENT, proto::client::v1::UpdateOutcome,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Builder, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tokio::time::{sleep, Instant};
 
 use crate::{error::Error, events::EventKey};
+
+#[cfg(test)]
+mod tests;
 
 pub const UPDATE_WINDOW_ID: &str = "update-progress";
 const WINDOW_WIDTH: f64 = 400.0;
 const WINDOW_HEIGHT: f64 = 360.0;
-#[cfg(windows)]
-const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Covers a service that never came back.
-#[cfg(windows)]
-const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// Mirrors `UpdateWindowState` in new-ui/src/shared/rust-api/types.ts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -148,7 +153,7 @@ fn restart_from_update_window(
         "Restarting {} from the update window",
         window.client_exe.display()
     );
-    if let Err(err) = crate::updater::launch_client(&window.client_exe) {
+    if let Err(err) = super::launch_client(&window.client_exe) {
         error!("Failed to start {}: {err}", window.client_exe.display());
         return Err(err.into());
     }
@@ -156,11 +161,7 @@ fn restart_from_update_window(
     Ok(())
 }
 
-#[cfg(windows)]
 async fn wait_for_update(version: &str) -> Verdict {
-    use defguard_client_core::connection::daemon_client::DAEMON_CLIENT;
-    use tokio::time::{sleep, Instant};
-
     let deadline = Instant::now() + GIVE_UP_AFTER;
     loop {
         sleep(POLL_INTERVAL).await;
@@ -184,51 +185,5 @@ async fn wait_for_update(version: &str) -> Verdict {
             warn!("No update result after {GIVE_UP_AFTER:?}, showing the failure");
             return Verdict::Failed;
         }
-    }
-}
-
-#[cfg(not(windows))]
-async fn wait_for_update(_version: &str) -> Verdict {
-    Verdict::Succeeded
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn outcome(version: &str, succeeded: bool, finished: bool) -> UpdateOutcome {
-        UpdateOutcome {
-            version: version.into(),
-            succeeded,
-            message: String::new(),
-            finished,
-        }
-    }
-
-    #[test]
-    fn keeps_waiting_without_an_outcome() {
-        assert_eq!(verdict(None, "2.4.0"), None);
-    }
-
-    #[test]
-    fn fails_on_any_failed_outcome() {
-        for failed in [
-            outcome("2.4.0", false, false),
-            outcome("2.4.0", false, true),
-            outcome("", false, false),
-            outcome("2.3.0", false, true),
-        ] {
-            assert_eq!(verdict(Some(&failed), "2.4.0"), Some(Verdict::Failed));
-        }
-    }
-
-    #[test]
-    fn succeeds_once_the_client_is_relaunched() {
-        assert_eq!(verdict(Some(&outcome("2.4.0", true, false)), "2.4.0"), None);
-        assert_eq!(
-            verdict(Some(&outcome("2.4.0", true, true)), "2.4.0"),
-            Some(Verdict::Succeeded)
-        );
-        assert_eq!(verdict(Some(&outcome("2.3.0", true, true)), "2.4.0"), None);
     }
 }

@@ -1,0 +1,168 @@
+//! The Windows service downloads and installs the MSI. This follows its progress, then hands over
+//! to the update window, a copy of the client that stays up while the installer replaces it.
+//! The service relaunches the client with `UPDATED_ARG` and keeps the outcome for it.
+
+use std::{
+    env, fs, io, os::windows::process::CommandExt, path::Path, path::PathBuf, process::Command,
+};
+
+use defguard_client_common::{UPDATED_ARG, UPDATE_WINDOW_ARG, UPDATE_WINDOW_EXE_PREFIX, VERSION};
+use defguard_client_core::{
+    connection::daemon_client::DAEMON_CLIENT,
+    proto::client::v1::{UpdateProgress, UpdateStage},
+};
+use tauri::{AppHandle, Manager};
+use tonic::{Code, Status};
+
+use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState, Updater};
+
+pub mod update_window;
+
+#[cfg(test)]
+mod tests;
+
+const WINDOW_DIR: &str = "defguard-update";
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+fn state_for(progress: &UpdateProgress) -> UpdateState {
+    let version = progress.version.clone();
+    match progress.stage() {
+        UpdateStage::Checking => UpdateState::Checking,
+        UpdateStage::Downloading => UpdateState::Downloading {
+            version,
+            downloaded: progress.downloaded_bytes,
+            total: progress.total_bytes,
+        },
+        UpdateStage::Verifying => UpdateState::Verifying { version },
+        UpdateStage::Installing => UpdateState::Installing { version },
+    }
+}
+
+/// Policy, version, signature and missing installer errors fail the same way on every try.
+fn failure_for(status: &Status) -> UpdateFailure {
+    UpdateFailure {
+        message: status.message().to_owned(),
+        retryable: matches!(
+            status.code(),
+            Code::Unavailable
+                | Code::Internal
+                | Code::Unknown
+                | Code::DeadlineExceeded
+                | Code::Aborted
+        ),
+    }
+}
+
+pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
+    let mut stream = DAEMON_CLIENT
+        .clone()
+        .start_update(())
+        .await
+        .map_err(|status| failure_for(&status))?
+        .into_inner();
+    while let Some(progress) = stream
+        .message()
+        .await
+        .map_err(|status| failure_for(&status))?
+    {
+        let state = state_for(&progress);
+        set_state(app, state.clone());
+        if let UpdateState::Installing { version } = state {
+            info!("The service is installing version {version}, quitting the application.");
+            if let Err(err) = spawn_update_window(&version) {
+                warn!("Failed to open the update window: {err}");
+            }
+            // The service starts the installer once this process is gone.
+            app.exit(0);
+            return Ok(());
+        }
+    }
+    Err(UpdateFailure {
+        message: "The Defguard service stopped the update unexpectedly.".into(),
+        retryable: true,
+    })
+}
+
+pub(super) async fn take_result(app: &AppHandle) -> Option<UpdateResult> {
+    if !app.state::<Updater>().take_launched_after_update() {
+        return None;
+    }
+    let unknown = |message: String| UpdateResult {
+        version: String::new(),
+        succeeded: false,
+        message,
+    };
+    Some(match DAEMON_CLIENT.clone().get_update_status(()).await {
+        Ok(response) => match response.into_inner().last_outcome {
+            Some(outcome) => UpdateResult {
+                version: outcome.version,
+                succeeded: outcome.succeeded,
+                message: outcome.message,
+            },
+            None => unknown("The update result is unknown.".into()),
+        },
+        Err(status) => {
+            error!("Failed to read the update result: {status}");
+            unknown(format!(
+                "Couldn't reach the Defguard service to confirm the update to {VERSION}."
+            ))
+        }
+    })
+}
+
+pub(super) async fn capability(_app: &AppHandle) -> UpdateCapability {
+    match DAEMON_CLIENT.clone().get_update_status(()).await {
+        Ok(response) => UpdateCapability {
+            supported: true,
+            disabled_by_policy: response.into_inner().disabled_by_policy,
+        },
+        Err(status) => {
+            warn!("Failed to read update capability: {status}");
+            UpdateCapability {
+                supported: false,
+                disabled_by_policy: false,
+            }
+        }
+    }
+}
+
+fn window_dir() -> PathBuf {
+    env::temp_dir().join(WINDOW_DIR)
+}
+
+/// Runs a copy of this executable, since the installer replaces the original.
+fn spawn_update_window(version: &str) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let dir = window_dir();
+    fs::create_dir_all(&dir)?;
+    let copy = dir.join(format!(
+        "{UPDATE_WINDOW_EXE_PREFIX}{}.exe",
+        std::process::id()
+    ));
+    fs::copy(&exe, &copy)?;
+    Command::new(&copy)
+        .arg(UPDATE_WINDOW_ARG)
+        .arg(version)
+        .arg(&exe)
+        .current_dir(&dir)
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
+        .spawn()?;
+    Ok(())
+}
+
+/// Removes update window copies left behind by earlier updates.
+pub fn clean_up() {
+    let Ok(entries) = fs::read_dir(window_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // Fails for a window that is still open, which is fine.
+        let _ = fs::remove_file(entry.path());
+    }
+}
+
+/// Starts the installed client from the update window, which owns the relaunch after a failed
+/// update.
+fn launch_client(exe: &Path) -> io::Result<()> {
+    Command::new(exe).arg(UPDATED_ARG).spawn().map(drop)
+}

@@ -17,9 +17,9 @@ use std::{
 use defguard_client::connection::apple::spawn_runloop_and_wait_for;
 #[cfg(target_os = "linux")]
 use defguard_client::utils::set_webkitgtk_variables;
-use defguard_client::{
-    check_version_flag, gui::run_app, update_window, UPDATED_ARG, UPDATE_WINDOW_ARG,
-};
+use defguard_client::{check_version_flag, gui::run_app, UPDATED_ARG};
+#[cfg(windows)]
+use defguard_client::{updater::windows::update_window, UPDATE_WINDOW_ARG};
 use tauri::async_runtime::block_on;
 
 fn main() -> ExitCode {
@@ -27,6 +27,7 @@ fn main() -> ExitCode {
     check_version_flag("defguard-client");
 
     let first_arg = env::args().nth(1);
+    #[cfg(windows)]
     if first_arg.as_deref() == Some(UPDATE_WINDOW_ARG) {
         let mut args = env::args().skip(2);
         if let (Some(version), Some(client_exe)) = (args.next(), args.next()) {
