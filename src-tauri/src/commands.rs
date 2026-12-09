@@ -2302,7 +2302,7 @@ async fn begin_mfa_step(
     match input {
         MfaBeginStepInput::Start(request) => {
             let response = mfa::mfa_start(contract, proxy_url, *request, async move |challenge| {
-                defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
+                defguard_client_posture::possession::solve(instance_id, challenge).await
             })
             .await?;
             Ok(MfaBeginStepResponse {

@@ -391,7 +391,7 @@ async fn start_session(
             selected_methods,
         },
         async move |challenge| {
-            defguard_client_posture::solve_possession_challenge(instance_id, challenge).await
+            defguard_client_posture::possession::solve(instance_id, challenge).await
         },
     )
     .await

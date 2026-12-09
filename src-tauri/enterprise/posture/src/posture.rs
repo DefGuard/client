@@ -18,9 +18,7 @@ use serde::Deserialize;
 #[cfg(not(windows))]
 use crate::inspector::{device_posture_data, DiskEncryptionTarget};
 
-mod possession;
-
-pub use possession::solve_possession_challenge;
+pub mod possession;
 
 #[cfg(test)]
 mod tests;
@@ -62,7 +60,7 @@ pub async fn authorize_posture_session(location: &Location<Id>) -> Result<Option
             token: Some(token),
             possession_challenge_solution: None,
         },
-        async move |challenge| solve_possession_challenge(instance_id, challenge).await,
+        async move |challenge| possession::solve(instance_id, challenge).await,
     )
     .await
 }

@@ -17,7 +17,7 @@ use defguard_client_proto::defguard::{
 };
 
 #[cfg(any(target_os = "linux", windows))]
-pub async fn solve_possession_challenge(
+pub async fn solve(
     instance_id: Id,
     challenge: PossessionChallenge,
 ) -> Result<PossessionChallengeSolution, Error> {
@@ -64,7 +64,7 @@ pub async fn solve_possession_challenge(
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub async fn solve_possession_challenge(
+pub async fn solve(
     _instance_id: Id,
     _challenge: PossessionChallenge,
 ) -> Result<PossessionChallengeSolution, Error> {
