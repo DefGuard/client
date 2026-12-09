@@ -15,6 +15,9 @@ pub const UPDATE_CHECK_URL: &str = "https://pkgs.defguard.net/api/update/check";
 /// Product name sent to the update check endpoint.
 pub const UPDATE_CHECK_PRODUCT: &str = "defguard-client";
 
+/// Release assets live under `v{version}/`.
+pub const RELEASES_DOWNLOAD_URL: &str = "https://github.com/DefGuard/client/releases/download";
+
 /// Folder under ProgramData where the Windows service keeps its data.
 pub const PROGRAM_DATA_DIR: &str = "Defguard";
 

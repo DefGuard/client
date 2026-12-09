@@ -17,7 +17,7 @@ use defguard_client_core::{
     mfa_config::{self, AuthorizeProof, MfaConfigError, MfaConfigSession, SetupProof},
     mfa_contract::MfaContract,
 };
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use defguard_client_device_attestation::{attest_device, AttestationOutcome};
 use defguard_client_fido2::{pin_policy, Assertion, Fido2Error, PinPolicy, PlatformContext};
 use defguard_client_posture::authorize_posture_session;
@@ -269,6 +269,7 @@ fn mfa_error_is_terminal(error: &mfa::MfaError) -> bool {
         mfa::MfaError::Cancelled
         | mfa::MfaError::AttemptLimit { .. }
         | mfa::MfaError::PostureRejected { .. }
+        | mfa::MfaError::DeviceProofFailed { .. }
         | mfa::MfaError::MfaRejected { .. }
         | mfa::MfaError::MobileClientOutdated
         | mfa::MfaError::Other { .. } => true,
@@ -1740,8 +1741,8 @@ pub fn get_update_state(updater: State<'_, Updater>) -> UpdateState {
 }
 
 #[tauri::command(async)]
-pub async fn get_update_capability() -> UpdateCapability {
-    crate::updater::capability().await
+pub async fn get_update_capability(handle: AppHandle) -> UpdateCapability {
+    crate::updater::capability(&handle).await
 }
 
 /// The outcome of the update this client was relaunched after, reported once.
@@ -1861,7 +1862,7 @@ pub async fn all_active_connections() -> Result<Vec<ActiveConnectionSummary>, Er
             connection_type: conn.connection_type,
         });
     }
-    debug!("Returning {} active connections.", result.len());
+    debug!("Returning {} active connections", result.len());
     Ok(result)
 }
 
@@ -1965,16 +1966,13 @@ pub async fn enrollment_create_device(
         pubkey,
         private_key,
         |instance| async move { apply_device_config(instance, handle).await.map(|_| ()) },
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         |instance_id, core_device_id| async move {
-            attest_device(
-                &session,
-                &DB_POOL,
-                instance_id,
-                core_device_id,
-                DAEMON_CLIENT.clone(),
-            )
-            .await
+            #[cfg(not(target_os = "macos"))]
+            let backend = DAEMON_CLIENT.clone();
+            #[cfg(target_os = "macos")]
+            let backend = defguard_client_device_attestation::IdentityBackend::AppAttest;
+            attest_device(&session, &DB_POOL, instance_id, core_device_id, backend).await
         },
     )
     .await
@@ -1987,7 +1985,8 @@ async fn register_and_save_device<'a>(
     pubkey: String,
     private_key: String,
     apply: impl AsyncFnOnce(Instance<Id>) -> Result<(), Error>,
-    #[cfg(any(target_os = "linux", windows))] attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    attest: impl AsyncFnOnce(Id, Id) -> AttestationOutcome,
 ) -> Result<(), String> {
     let config = enrollment::enrollment_create_device(session, name.clone(), pubkey.clone())
         .await
@@ -2016,7 +2015,7 @@ async fn register_and_save_device<'a>(
 
     // Use only the ID returned by Core for the WireGuard key submitted by this command.
     // Older servers or inconsistent responses can leave us without an attestation target.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let core_device_id = config.device.as_ref().and_then(|device| {
         if device.pubkey != pubkey {
             warn!("Core returned a different WireGuard public key for device \"{name}\" (device ID {})", device.id);
@@ -2040,9 +2039,9 @@ async fn register_and_save_device<'a>(
     .map_err(|error| error.to_string())?;
     info!("Enrolled device \"{name}\" as local instance {instance_id}");
 
-    // The SQLite transaction is committed before any TPM or remote attestation operation.
+    // The SQLite transaction is committed before any identity or remote attestation operation.
     // A failed attestation leaves the saved WireGuard configuration usable.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let Some(core_device_id) = core_device_id {
         attest(instance_id, core_device_id).await;
     } else {
@@ -2050,7 +2049,7 @@ async fn register_and_save_device<'a>(
             "Skipping attestation for local instance {instance_id} without a matching Core device"
         );
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     debug!("Skipping attestation for local instance {instance_id}: unsupported platform");
     Ok(())
 }
@@ -2296,13 +2295,17 @@ async fn begin_mfa_step(
     proxy_url: Url,
     method: MfaMethod,
     input: MfaBeginStepInput,
+    instance_id: Id,
 ) -> Result<MfaBeginStepResponse, mfa::MfaError> {
     if method == MfaMethod::Fido2 {
         ensure_fido2_supported(contract)?;
     }
     match input {
         MfaBeginStepInput::Start(request) => {
-            let response = mfa::mfa_start(contract, proxy_url, *request).await?;
+            let response = mfa::mfa_start(contract, proxy_url, *request, async move |challenge| {
+                defguard_client_posture::possession::solve(instance_id, challenge).await
+            })
+            .await?;
             Ok(MfaBeginStepResponse {
                 token: response.token,
                 challenge: response.first_step.challenge,
@@ -2406,17 +2409,18 @@ pub async fn mfa_begin_step(
         MfaBeginStepInput::Start(Box::new(request))
     };
 
-    let response = match begin_mfa_step(contract, proxy_url.clone(), method, input).await {
-        Ok(response) => response,
-        Err(error) => {
-            if mfa_error_is_terminal(&error) {
-                if let (Some(token), Some(route)) = (token.as_deref(), existing.as_ref()) {
-                    forget_mfa_auth_session_if_current(&state, token, route);
+    let response =
+        match begin_mfa_step(contract, proxy_url.clone(), method, input, instance_id).await {
+            Ok(response) => response,
+            Err(error) => {
+                if mfa_error_is_terminal(&error) {
+                    if let (Some(token), Some(route)) = (token.as_deref(), existing.as_ref()) {
+                        forget_mfa_auth_session_if_current(&state, token, route);
+                    }
                 }
+                return Err(err_to_json(error));
             }
-            return Err(err_to_json(error));
-        }
-    };
+        };
     if let (Some(token), Some(route)) = (token_to_replace.as_deref(), existing.as_ref()) {
         forget_mfa_auth_session_if_current(&state, token, route);
     }
@@ -2830,7 +2834,14 @@ async fn fido2_challenge(
                 .map_err(|message| mfa::MfaError::Other { message })?,
         )),
     };
-    let response = begin_mfa_step(contract, proxy_url.clone(), MfaMethod::Fido2, input).await?;
+    let response = begin_mfa_step(
+        contract,
+        proxy_url.clone(),
+        MfaMethod::Fido2,
+        input,
+        instance_id,
+    )
+    .await?;
 
     // A missing challenge means Edge did not recognize this as a FIDO2 step.
     let challenge = response.challenge.ok_or_else(|| mfa::MfaError::Other {
@@ -3979,6 +3990,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap();
@@ -4009,6 +4021,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Fido2,
             MfaBeginStepInput::Start(Box::new(start_request_with_method(MfaMethod::Fido2))),
+            1,
         )
         .await
         .unwrap();
@@ -4035,6 +4048,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Fido2,
             MfaBeginStepInput::Start(Box::new(start_request_with_method(MfaMethod::Fido2))),
+            1,
         )
         .await
         .unwrap_err();
@@ -4065,6 +4079,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap();
@@ -4099,6 +4114,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Start(Box::new(start_request())),
+            1,
         )
         .await
         .unwrap_err();
@@ -4121,6 +4137,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Email,
             MfaBeginStepInput::Continue("token-2".into()),
+            1,
         )
         .await
         .unwrap();
@@ -4146,6 +4163,7 @@ mod tests {
             mock_url(&server),
             MfaMethod::Totp,
             MfaBeginStepInput::Continue("token-1".into()),
+            1,
         )
         .await
         .unwrap_err();
@@ -4420,5 +4438,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", windows)))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 mod enrollment_tests;

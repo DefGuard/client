@@ -6,6 +6,7 @@ use std::{
         Arc,
     },
     thread::spawn,
+    time::Duration,
 };
 
 #[cfg(target_os = "macos")]
@@ -48,7 +49,9 @@ use crate::{
 #[cfg(target_os = "macos")]
 use crate::{
     apple::{connection_state_update_thread, get_managers_for_tunnels_and_locations},
-    connection::apple::{observer_thread, spawn_runloop_and_wait_for},
+    connection::apple::{
+        observer_thread, spawn_runloop_and_wait_at_most, spawn_runloop_and_wait_for,
+    },
     database::models::get_all_tunnels_locations,
 };
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
@@ -57,6 +60,10 @@ use crate::{connection::apple::PLUGIN_BUNDLE_ID, system_extension::activate_syst
 // For tauri logging plugin:
 // if found in metadata target name it will ignore the log if it was below info level.
 const LOGGING_TARGET_IGNORE_LIST: [&str; 5] = ["tauri", "sqlx", "hyper", "h2", "tower"];
+
+/// How long quitting waits for connections and the database to close.
+#[cfg(target_os = "macos")]
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 static LOG_INCLUDES: LazyLock<Vec<String>> = LazyLock::new(load_log_targets);
 
@@ -356,6 +363,12 @@ pub fn run_app(launched_after_update: bool) {
                 app.set_dock_visibility(false);
             }
 
+            #[cfg(all(target_os = "macos", feature = "macos_installer"))]
+            if crate::self_update::has_pubkey(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+
             // macOS: see `autostart` module.
             #[cfg(not(target_os = "macos"))]
             app.handle().plugin(tauri_plugin_autostart::init(
@@ -596,11 +609,19 @@ pub fn run_app(launched_after_update: bool) {
                     semaphore_clone.store(true, Ordering::Release);
                 });
                 // Obj-C API needs a runtime, but at this point Tauri has closed its runtime, so
-                // create a temporary one.
-                spawn_runloop_and_wait_for(&semaphore);
-                async_runtime::block_on(async move {
-                    let _ = handle.await;
-                });
+                // create a temporary one. Bounded, so a stuck teardown cannot keep the app from
+                // quitting.
+                if spawn_runloop_and_wait_at_most(&semaphore, SHUTDOWN_TIMEOUT) {
+                    async_runtime::block_on(async move {
+                        let _ = handle.await;
+                    });
+                } else {
+                    warn!(
+                        "Closing connections and the database did not finish within \
+                        {SHUTDOWN_TIMEOUT:?}, quitting anyway"
+                    );
+                    handle.abort();
+                }
             }
             #[cfg(not(target_os = "macos"))]
             {

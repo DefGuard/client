@@ -14,6 +14,8 @@ pub mod gui;
 pub mod log_watcher;
 pub mod periodic;
 pub mod provisioning;
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
+pub mod self_update;
 pub mod session_state;
 #[cfg(all(target_os = "macos", feature = "macos_installer"))]
 pub mod system_extension;

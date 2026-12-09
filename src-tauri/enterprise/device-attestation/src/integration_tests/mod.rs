@@ -1,13 +1,13 @@
+use defguard_client_core::database::models::device_identity::DeviceIdentity;
+use defguard_client_proto::defguard::enterprise::attestation::v2::{
+    attestation_challenge_solution::Result as Proof, AttestationChallengeSolution,
+    IdentityErrorCode,
+};
 use sqlx::SqlitePool;
 use tonic::Status;
 use wiremock::ResponseTemplate;
 
 use super::{attest_device, AttestationOutcome};
-use defguard_client_core::database::models::device_identity::DeviceIdentity;
-use defguard_client_proto::defguard::device_identity::v2::{
-    attestation_challenge_solution::Result as Proof, AttestationChallengeSolution,
-    IdentityErrorCode,
-};
 
 mod support;
 use support::*;

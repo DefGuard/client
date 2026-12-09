@@ -7,14 +7,24 @@ use std::{
     time::Duration,
 };
 
+use defguard_client_core::{
+    database::models::{
+        device_identity::DeviceIdentity, instance::Instance, wireguard_keys::WireguardKeys, Id,
+        NoId,
+    },
+    enrollment::{enrollment_create_device, enrollment_start, EnrollmentSession},
+};
 use defguard_client_proto::defguard::{
     client::v1::{
         self as ipc,
         desktop_daemon_service_client::DesktopDaemonServiceClient,
         desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
+        tpm_identity_material::StorageParent,
     },
     client_types::{self as http, AttestationFinishResponse, AttestationStartResponse},
-    device_identity::v2::{self as identity, attestation_challenge_solution::Result as Proof},
+    enterprise::attestation::v2::{
+        self as identity, attestation_challenge_solution::Result as Proof,
+    },
     enterprise::posture::v2::DevicePostureData,
 };
 use sqlx::SqlitePool;
@@ -29,14 +39,6 @@ use wiremock::{
     Mock, MockServer, ResponseTemplate,
 };
 
-use defguard_client_core::{
-    database::models::{
-        device_identity::DeviceIdentity, instance::Instance, wireguard_keys::WireguardKeys, Id,
-        NoId,
-    },
-    enrollment::{enrollment_create_device, enrollment_start, EnrollmentSession},
-};
-
 pub(super) const DEVICE_ID: Id = 701;
 pub(super) const SESSION_ID: &str = "attestation-session";
 
@@ -49,9 +51,7 @@ pub(super) fn material(seed: u8) -> ipc::DeviceIdentityMaterial {
                     public: vec![seed, 2],
                     certificate_chain_der: vec![vec![seed, 3]],
                 }),
-                storage_parent: Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(
-                    vec![seed, 4],
-                )),
+                storage_parent: Some(StorageParent::SrkTemplate(vec![seed, 4])),
                 ak: Some(ipc::TpmKeyBlobs {
                     public: vec![seed, 5],
                     private: vec![seed, 6],
@@ -337,6 +337,7 @@ impl Daemon {
             task,
         }
     }
+
     pub fn counts(&self) -> (usize, usize) {
         (
             self.creates.load(Ordering::SeqCst),
@@ -361,6 +362,7 @@ impl DesktopDaemonService for MockDaemon {
             attestation_identity: Some(public()),
         }))
     }
+
     async fn attest_device_identity(
         &self,
         request: Request<ipc::AttestDeviceIdentityRequest>,
@@ -379,48 +381,63 @@ impl DesktopDaemonService for MockDaemon {
         assert_eq!(request.challenge, Some(challenge()));
         self.proof.clone().map(Response::new)
     }
+
+    async fn prove_possession(
+        &self,
+        _request: Request<ipc::ProvePossessionRequest>,
+    ) -> Result<Response<identity::Signature>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
+
     async fn create_interface(
         &self,
         _: Request<ipc::CreateInterfaceRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn remove_interface(
         &self,
         _: Request<ipc::RemoveInterfaceRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn read_interface_data(
         &self,
         _: Request<ipc::ReadInterfaceDataRequest>,
     ) -> Result<Response<Self::ReadInterfaceDataStream>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn save_service_locations(
         &self,
         _: Request<ipc::SaveServiceLocationsRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn delete_service_locations(
         &self,
         _: Request<ipc::DeleteServiceLocationsRequest>,
     ) -> Result<Response<()>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn get_posture_data(
         &self,
         _: Request<()>,
     ) -> Result<Response<DevicePostureData>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn list_interfaces(
         &self,
         _: Request<()>,
     ) -> Result<Response<ipc::ListInterfacesResponse>, Status> {
         Err(Status::unimplemented("unused"))
     }
+
     async fn start_update(
         &self,
         _: Request<()>,

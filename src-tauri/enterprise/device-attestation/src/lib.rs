@@ -1,37 +1,37 @@
 //! Best-effort device attestation after the client saves the enrollment configuration.
 //!
-//! The daemon performs TPM operations. This module owns local identity persistence and
-//! sends public metadata and attestation evidence to Core through the enrollment session.
+//! The daemon performs TPM operations on Linux and Windows, and the app runs App Attest on
+//! macOS. This module owns local identity persistence and sends public metadata and
+//! attestation evidence to Core through the enrollment session.
 
 use std::time::Duration;
 
-use defguard_client_proto::defguard::{
-    client::v1::{
-        desktop_daemon_service_client::DesktopDaemonServiceClient, AttestDeviceIdentityRequest,
-    },
-    client_types::{AttestationFinishResponse, AttestationStartResponse},
-    device_identity::v2::{
-        attestation_challenge_solution, attestation_identity, AttestationChallenge,
-        AttestationChallengeSolution, AttestationIdentity, AttestationStatus, IdentityErrorCode,
-    },
-};
-use serde_json::json;
-use sqlx::SqlitePool;
-use tonic::{transport::Channel, Code, Status};
-
+pub use backend::IdentityBackend;
 use defguard_client_core::{
     database::models::{device_identity::DeviceIdentity, instance::Instance, Id},
     enrollment::{enrollment_post, EnrollmentError, EnrollmentSession},
 };
+use defguard_client_proto::defguard::{
+    client_types::{AttestationFinishResponse, AttestationStartResponse},
+    enterprise::attestation::v2::{
+        attestation_challenge_solution, AttestationChallenge, AttestationChallengeSolution,
+        AttestationIdentity, AttestationStatus, IdentityErrorCode,
+    },
+};
 use log::{debug, info, warn};
+use serde_json::json;
+use sqlx::SqlitePool;
 
+#[cfg(target_os = "macos")]
+mod app_attest;
+mod backend;
 #[cfg(test)]
 mod tests;
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod integration_tests;
 
-const DAEMON_OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
+const IDENTITY_OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The outcome of a best-effort enrollment attestation.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +47,7 @@ enum Failure {
     ReadLocalState,
     SaveIdentityMaterial,
     RecordVerifiedIdentity,
-    DaemonResponse,
+    BackendResponse,
     Start,
     Finish,
     Unverified,
@@ -61,14 +61,10 @@ pub async fn attest_device(
     pool: &SqlitePool,
     instance_id: Id,
     core_device_id: Id,
-    daemon: DesktopDaemonServiceClient<Channel>,
+    backend: impl Into<IdentityBackend>,
 ) -> AttestationOutcome {
     debug!("Attesting device {core_device_id} for local instance {instance_id}");
-    if !cfg!(any(target_os = "linux", windows)) {
-        debug!("Attestation skipped for device {core_device_id}, local instance {instance_id}: unsupported platform");
-        return AttestationOutcome::Skipped;
-    }
-    match attest(session, pool, instance_id, core_device_id, daemon).await {
+    match attest(session, pool, instance_id, core_device_id, backend.into()).await {
         Ok(outcome) => {
             match outcome {
                 AttestationOutcome::Attested => {
@@ -94,10 +90,10 @@ async fn attest(
     pool: &SqlitePool,
     instance_id: Id,
     core_device_id: Id,
-    mut daemon: DesktopDaemonServiceClient<Channel>,
+    mut backend: IdentityBackend,
 ) -> Result<AttestationOutcome, Failure> {
     // The caller pairs these IDs within one registration. Require the local save
-    // to exist before creating TPM material or starting a remote challenge.
+    // to exist before creating identity material or starting a remote challenge.
     if core_device_id <= 0
         || Instance::find_by_id(pool, instance_id)
             .await
@@ -107,7 +103,7 @@ async fn attest(
         return Err(Failure::Registration);
     }
 
-    // Keep existing blobs even without a Core identity ID. A previous Finish may
+    // Keep existing material even without a Core identity ID. A previous Finish may
     // have succeeded without the client receiving or saving its acknowledgement.
     if let Some(existing) = DeviceIdentity::find_by_instance_id(pool, instance_id)
         .await
@@ -116,56 +112,47 @@ async fn attest(
         if existing.core_device_id != core_device_id {
             return Err(Failure::Registration);
         }
-        debug!("Local instance {instance_id} already has TPM identity material for device {core_device_id}");
+        debug!("Local instance {instance_id} already has identity material for device {core_device_id}");
         return Ok(AttestationOutcome::Skipped);
     }
 
-    // An unavailable or older daemon can prevent key creation. Skip before opening
-    // a challenge on Core so enrollment can still complete.
-    debug!("Preparing TPM identity for device {core_device_id}, local instance {instance_id}");
-    let created = match tokio::time::timeout(
-        DAEMON_OPERATION_TIMEOUT,
-        daemon.create_device_identity(()),
-    )
-    .await
-    {
-        Ok(Ok(response)) => response.into_inner(),
-        Ok(Err(status)) => {
-            debug!("TPM identity preparation skipped for device {core_device_id}, local instance {instance_id}: {:?}", status.code());
+    // An unavailable backend or an older daemon can prevent key creation, so skip
+    // before opening a challenge on Core and let enrollment complete.
+    debug!("Preparing identity for device {core_device_id}, local instance {instance_id}");
+    let created = match tokio::time::timeout(IDENTITY_OPERATION_TIMEOUT, backend.create()).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(code)) => {
+            debug!("Identity preparation skipped for device {core_device_id}, local instance {instance_id}: {code:?}");
             return Ok(AttestationOutcome::Skipped);
         }
         Err(_) => {
-            debug!("TPM identity preparation timed out for device {core_device_id}, local instance {instance_id}");
+            debug!("Identity preparation timed out for device {core_device_id}, local instance {instance_id}");
             return Ok(AttestationOutcome::Skipped);
         }
     };
     let public = created
         .attestation_identity
-        .ok_or(Failure::DaemonResponse)?;
-    if !matches!(&public.backend, Some(attestation_identity::Backend::Tpm(tpm))
-        if !tpm.ek_public.is_empty() && !tpm.ak_public.is_empty())
-    {
-        return Err(Failure::DaemonResponse);
+        .ok_or(Failure::BackendResponse)?;
+    if !backend.accepts_public(&public) {
+        return Err(Failure::BackendResponse);
     }
     let mut identity = DeviceIdentity::new(
         instance_id,
         core_device_id,
-        created.identity.ok_or(Failure::DaemonResponse)?,
+        created.identity.ok_or(Failure::BackendResponse)?,
     )
-    .map_err(|_| Failure::DaemonResponse)?;
-    // Persist the caller-owned blobs before Start. If Core later accepts Finish,
+    .map_err(|_| Failure::BackendResponse)?;
+    // Persist the identity material before Start. If Core later accepts Finish,
     // the registered key must remain usable even if the response is lost.
-    debug!(
-        "Saving TPM identity material for device {core_device_id}, local instance {instance_id}"
-    );
+    debug!("Saving identity material for device {core_device_id}, local instance {instance_id}");
     identity
         .save(pool)
         .await
         .map_err(|_| Failure::SaveIdentityMaterial)?;
-    info!("Saved TPM identity material for device {core_device_id}, local instance {instance_id}");
+    info!("Saved identity material for device {core_device_id}, local instance {instance_id}");
 
-    // Send only the public enrollment metadata to Start. The daemon receives the
-    // local key blobs and the exact challenge returned by Core.
+    // Core may see only public metadata, so Start gets the public identity and the
+    // backend alone gets the local material with Core's exact challenge.
     debug!("Requesting attestation challenge for device {core_device_id}, local instance {instance_id}");
     let challenge = start(session, core_device_id, public)
         .await
@@ -173,35 +160,37 @@ async fn attest(
     if challenge.session_id.is_empty() {
         return Err(Failure::Start);
     }
-    debug!("Asking daemon to solve attestation challenge for device {core_device_id}, local instance {instance_id}");
+    debug!(
+        "Solving attestation challenge for device {core_device_id}, local instance {instance_id}"
+    );
     let challenge_id = challenge.session_id.clone();
     let response = tokio::time::timeout(
-        DAEMON_OPERATION_TIMEOUT,
-        daemon.attest_device_identity(AttestDeviceIdentityRequest {
-            identity: Some(identity.material.clone()),
-            challenge: Some(challenge),
-        }),
+        IDENTITY_OPERATION_TIMEOUT,
+        backend.attest(&identity.material, challenge),
     )
     .await
-    .unwrap_or_else(|_| Err(Status::deadline_exceeded("Device attestation timed out")));
+    .unwrap_or(Err(IdentityErrorCode::Timeout));
 
-    // Once Start succeeds, report a daemon failure to Core as a failed solution
-    // for that attempt. It is not evidence that can register an identity.
-    let solution = daemon_solution(&challenge_id, response.map(tonic::Response::into_inner));
-    let evidence_available = matches!(
-        &solution.result,
-        Some(attestation_challenge_solution::Result::Tpm(_))
-    );
-    if let Some(attestation_challenge_solution::Result::Error(code)) = &solution.result {
-        let code = IdentityErrorCode::try_from(*code).ok();
-        debug!("Daemon did not produce attestation evidence for device {core_device_id}, local instance {instance_id}: code={code:?}");
-    }
+    // A backend failure after Start cannot register an identity, so Core gets it as a
+    // failed solution for that attempt.
+    let solution = backend_solution(&challenge_id, response, |result| {
+        backend.is_evidence(result)
+    });
+    // backend_solution returns only evidence or an error, so anything else is evidence.
+    let evidence_available = match &solution.result {
+        Some(attestation_challenge_solution::Result::Error(code)) => {
+            let code = IdentityErrorCode::try_from(*code).ok();
+            debug!("No attestation evidence for device {core_device_id}, local instance {instance_id}: code={code:?}");
+            false
+        }
+        _ => true,
+    };
     debug!("Submitting attestation result for device {core_device_id}, local instance {instance_id}: evidence available={evidence_available}");
     let response = finish(session, core_device_id, solution)
         .await
         .map_err(|_| Failure::Finish)?;
 
-    // An HTTP success alone cannot acknowledge a key. Require TPM evidence and
+    // An HTTP success alone cannot acknowledge a key. Require local evidence and
     // an explicit Attested result before recording the Core identity ID.
     let identity_id = verified_identity_id(&response, evidence_available).inspect_err(|_| {
         if let Some(state) = &response.identity_state {
@@ -257,36 +246,25 @@ async fn finish(
     })
 }
 
-fn daemon_solution(
+fn backend_solution(
     session_id: &str,
-    response: Result<AttestationChallengeSolution, Status>,
+    response: Result<AttestationChallengeSolution, IdentityErrorCode>,
+    is_evidence: impl Fn(&attestation_challenge_solution::Result) -> bool,
 ) -> AttestationChallengeSolution {
-    // Accept evidence only for the attempt sent to the daemon. If the response is
-    // unusable, report failure under Core's original challenge ID.
+    // Accept only the backend's evidence or error for the attempt sent to it. If the
+    // response is unusable, report failure under Core's original challenge ID.
     let code = match response {
         Ok(solution)
             if solution.session_id == session_id
-                && matches!(
-                    &solution.result,
-                    Some(
-                        attestation_challenge_solution::Result::Tpm(_)
-                            | attestation_challenge_solution::Result::Error(_)
-                    )
-                ) =>
+                && solution.result.as_ref().is_some_and(|result| {
+                    is_evidence(result)
+                        || matches!(result, attestation_challenge_solution::Result::Error(_))
+                }) =>
         {
             return solution;
         }
         Ok(_) => IdentityErrorCode::BackendFailure,
-        Err(status) => match status.code() {
-            Code::Unavailable => IdentityErrorCode::TemporarilyUnavailable,
-            Code::DeadlineExceeded => IdentityErrorCode::Timeout,
-            Code::ResourceExhausted => IdentityErrorCode::RateLimited,
-            Code::PermissionDenied => IdentityErrorCode::PermissionDenied,
-            Code::Unimplemented => IdentityErrorCode::Unsupported,
-            Code::FailedPrecondition => IdentityErrorCode::IdentityLost,
-            Code::InvalidArgument => IdentityErrorCode::InvalidChallenge,
-            _ => IdentityErrorCode::BackendFailure,
-        },
+        Err(code) => code,
     };
     AttestationChallengeSolution {
         session_id: session_id.into(),

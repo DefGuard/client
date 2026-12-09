@@ -1,6 +1,6 @@
 use defguard_client_core::version::mark_welcome_shown;
 use tauri::{
-    async_runtime::block_on, AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow,
+    async_runtime, AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 #[cfg(not(windows))]
@@ -396,8 +396,26 @@ fn prefers_full_view(app: &AppHandle) -> bool {
         .open_in_full_window
 }
 
+/// Checks the database off the main thread, then shows the window on the main thread.
+///
+/// Callers run on the main thread (tray clicks, Dock reopen, second instance). Blocking it on a
+/// database query can deadlock: tokio workers waiting for NetworkExtension completion handlers
+/// need the main run loop to make progress.
 pub fn show_tray_or_full_view(app: &AppHandle) {
-    if !prefers_full_view(app) && block_on(has_tray_content()) && tray_window_fits(app) {
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        let tray_content = has_tray_content().await;
+        let main_thread_app = app.clone();
+        if let Err(err) = app.run_on_main_thread(move || {
+            show_tray_or_full_view_with(&main_thread_app, tray_content);
+        }) {
+            error!("Failed to schedule showing the tray or full view window: {err:?}");
+        }
+    });
+}
+
+fn show_tray_or_full_view_with(app: &AppHandle, tray_content: bool) {
+    if !prefers_full_view(app) && tray_content && tray_window_fits(app) {
         if let Some(full_view) = app.get_webview_window(FULL_VIEW_WINDOW_ID) {
             let full_view_visible = full_view.is_visible().ok().unwrap_or(false);
             if full_view_visible {

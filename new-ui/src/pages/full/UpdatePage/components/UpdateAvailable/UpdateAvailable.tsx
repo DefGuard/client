@@ -2,7 +2,6 @@ import './style.scss';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { error as logError } from '@tauri-apps/plugin-log';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { platform } from '@tauri-apps/plugin-os';
 import Markdown from 'react-markdown';
 import { Button } from '../../../../../shared/components/Button/Button';
 import { ButtonVariant } from '../../../../../shared/components/Button/types';
@@ -20,19 +19,13 @@ import { isPresent } from '../../../../../shared/utils/isPresent';
 import { isActiveUpdate } from '../../utils/updateProgress';
 import { UpdateProgressRow } from '../UpdateProgressRow/UpdateProgressRow';
 
-// The Windows service installs updates itself, elsewhere the user installs them manually.
-const isWindows = platform() === 'windows';
-
 type Props = {
   info: NewAppVersionInfo;
 };
 
 export const UpdateAvailable = ({ info }: Props) => {
-  const { data: capability } = useQuery({
-    ...getUpdateCapabilityQueryOptions,
-    enabled: isWindows,
-  });
-  const { data: state } = useQuery({ ...getUpdateStateQueryOptions, enabled: isWindows });
+  const { data: capability } = useQuery(getUpdateCapabilityQueryOptions);
+  const { data: state } = useQuery(getUpdateStateQueryOptions);
 
   const { mutate: startUpdate, isPending } = useMutation({
     mutationFn: api.startUpdate,
@@ -43,8 +36,8 @@ export const UpdateAvailable = ({ info }: Props) => {
   });
 
   const canInstallInPlace =
-    isWindows && capability?.supported === true && !capability.disabled_by_policy;
-  const managed = isWindows && capability?.disabled_by_policy === true;
+    capability?.supported === true && !capability.disabled_by_policy;
+  const managed = capability?.disabled_by_policy === true;
   const failed = state?.stage === 'failed';
 
   return (

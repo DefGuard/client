@@ -15,7 +15,9 @@ use tpm2_protocol::{
 };
 use tracing::warn;
 
-use crate::{Capabilities, DeviceIdentityError, PossessionProof, TpmIdentity, TpmKeyBlobs};
+use crate::{
+    Capabilities, DeviceIdentityError, PossessionProof, StorageParent, TpmIdentity, TpmKeyBlobs,
+};
 
 mod attestation;
 mod certify;
@@ -50,28 +52,29 @@ pub(super) fn read_capabilities() -> Result<Capabilities, DeviceIdentityError> {
 pub(super) fn create_identity() -> Result<TpmIdentity, DeviceIdentityError> {
     let mut transport = tbs::TbsTransport::open()?;
     let properties = raw_capabilities::read_properties(&mut transport)?;
-    properties.check_hierarchy_auth()?;
+    // The EK still needs empty Endorsement authorization even when Windows supplies the SRK.
+    properties.require_empty_endorsement_auth()?;
     let ek = ek::read(&mut transport, properties.nv_buffer_max())?;
     let keys::CreatedKeys {
-        srk_template,
+        storage_parent,
         ak,
         identity_key,
-    } = keys::create(&mut transport)?;
+    } = keys::create(&mut transport, properties.owner_auth_set()?)?;
     Ok(TpmIdentity {
         ek,
-        srk_template,
+        storage_parent,
         ak,
         identity_key,
     })
 }
 
 pub(super) fn prove_possession(
-    srk_template: &[u8],
+    storage_parent: &StorageParent,
     identity_key: &TpmKeyBlobs,
     data: &[u8],
 ) -> Result<PossessionProof, DeviceIdentityError> {
     let mut transport = tbs::TbsTransport::open()?;
-    possession::prove(&mut transport, srk_template, identity_key, data)
+    possession::prove(&mut transport, storage_parent, identity_key, data)
 }
 
 pub(super) trait Transport {
@@ -426,14 +429,6 @@ mod tests {
     use tpm2_protocol::{basic::TpmUint32, frame::TpmCommand};
 
     use super::*;
-
-    #[test]
-    #[ignore = "Requires a Windows TPM"]
-    fn test_created_keys_reload_in_fresh_tbs_connection() {
-        let identity = create_identity().expect("create TPM identity");
-        let mut transport = tbs::TbsTransport::open().expect("open a fresh TBS context");
-        keys::reload(&mut transport, &identity).expect("reload both keys under the recreated SRK");
-    }
 
     struct FakeTransport {
         command: Vec<u8>,

@@ -11,10 +11,15 @@ use std::{
     time::Duration,
 };
 
-use defguard_client_proto::defguard::client::v1::{
-    desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
-    CreateInterfaceRequest, DeleteServiceLocationsRequest, InterfaceData, ManagedInterfaceData,
-    Peer, ReadInterfaceDataRequest, RemoveInterfaceRequest, SaveServiceLocationsRequest,
+use defguard_client_proto::defguard::{
+    client::v1::{
+        desktop_daemon_service_server::{DesktopDaemonService, DesktopDaemonServiceServer},
+        AttestDeviceIdentityRequest, CreateDeviceIdentityResponse, CreateInterfaceRequest,
+        DeleteServiceLocationsRequest, InterfaceData, ManagedInterfaceData, Peer,
+        ProvePossessionRequest, ReadInterfaceDataRequest, RemoveInterfaceRequest,
+        SaveServiceLocationsRequest,
+    },
+    enterprise::attestation::v2::{AttestationChallengeSolution, Signature},
 };
 use defguard_core::{
     connection::active_state::active_state,
@@ -62,22 +67,21 @@ impl DesktopDaemonService for MockDaemon {
     async fn create_device_identity(
         &self,
         _req: Request<()>,
-    ) -> Result<
-        Response<defguard_client_proto::defguard::client::v1::CreateDeviceIdentityResponse>,
-        Status,
-    > {
+    ) -> Result<Response<CreateDeviceIdentityResponse>, Status> {
         Err(Status::unimplemented("not mocked"))
     }
 
     async fn attest_device_identity(
         &self,
-        _req: Request<defguard_client_proto::defguard::client::v1::AttestDeviceIdentityRequest>,
-    ) -> Result<
-        Response<
-            defguard_client_proto::defguard::device_identity::v2::AttestationChallengeSolution,
-        >,
-        Status,
-    > {
+        _req: Request<AttestDeviceIdentityRequest>,
+    ) -> Result<Response<AttestationChallengeSolution>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
+
+    async fn prove_possession(
+        &self,
+        _request: Request<ProvePossessionRequest>,
+    ) -> Result<Response<Signature>, Status> {
         Err(Status::unimplemented("not mocked"))
     }
 

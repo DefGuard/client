@@ -4,7 +4,9 @@ use std::{collections::HashMap, time::Duration};
 
 use defguard_client_core::connection::{
     active_connections::find_connection,
-    apple::{manager_for_key_and_value, LOCATION_ID, TUNNEL_ID, VPN_STATE_UPDATE_COMMS},
+    apple::{
+        manager_for_key_and_value, run_blocking, LOCATION_ID, TUNNEL_ID, VPN_STATE_UPDATE_COMMS,
+    },
 };
 use objc2::rc::Retained;
 use objc2_network_extension::{NETunnelProviderManager, NEVPNStatus};
@@ -59,7 +61,10 @@ async fn sync_connections_with_system(app_handle: &AppHandle) {
             "Synchronizing VPN status for location with system status: {}. Querying status...",
             location.name
         );
-        let status = location.status();
+        let status = {
+            let location = location.clone();
+            run_blocking(move || location.status()).await.flatten()
+        };
         debug!(
             "Location {} (ID {}) status: {status:?}",
             location.name, location.id
@@ -85,7 +90,8 @@ async fn sync_connections_with_system(app_handle: &AppHandle) {
                             canceling system connection and triggering MFA flow",
                             location.name
                         );
-                        let _ = location.stop_vpn_tunnel();
+                        let stopped_location = location.clone();
+                        let _ = run_blocking(move || stopped_location.stop_vpn_tunnel()).await;
                         trigger_mfa(app_handle, &location);
                         continue;
                     }
@@ -164,7 +170,10 @@ async fn sync_connections_with_system(app_handle: &AppHandle) {
             "Synchronizing VPN status for tunnel with system status: {}. Querying status...",
             tunnel.name
         );
-        let status = tunnel.status();
+        let status = {
+            let tunnel = tunnel.clone();
+            run_blocking(move || tunnel.status()).await.flatten()
+        };
         debug!(
             "Location {} (ID {}) status: {status:?}",
             tunnel.name, tunnel.id

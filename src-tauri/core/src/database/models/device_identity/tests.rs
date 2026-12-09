@@ -1,7 +1,7 @@
 use defguard_client_proto::defguard::{
     client::v1::{
-        tpm_identity_material::StorageParent, TpmEndorsementKeyMaterial, TpmIdentityMaterial,
-        TpmKeyBlobs,
+        device_identity_material, tpm_identity_material::StorageParent, TpmEndorsementKeyMaterial,
+        TpmIdentityMaterial, TpmKeyBlobs, TpmPersistentSrk,
     },
     client_types::InstanceInfo,
 };
@@ -50,7 +50,19 @@ fn material(seed: u8) -> DeviceIdentityMaterial {
 #[sqlx::test(migrations = "../migrations")]
 async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool) {
     let instance = instance(&pool, "persistent").await;
-    let identity = DeviceIdentity::new(instance.id, 42, material(1)).unwrap();
+    let transient_instance = self::instance(&pool, "transient").await;
+    let transient = DeviceIdentity::new(transient_instance.id, 43, material(2)).unwrap();
+    transient.save(&pool).await.unwrap();
+
+    let mut material = material(1);
+    let Some(device_identity_material::Backend::Tpm(tpm)) = &mut material.backend else {
+        unreachable!();
+    };
+    tpm.storage_parent = Some(StorageParent::PersistentSrk(TpmPersistentSrk {
+        handle: 0x8100_0001,
+        name: [vec![0, 0x0b], vec![1; 32]].concat(),
+    }));
+    let identity = DeviceIdentity::new(instance.id, 42, material).unwrap();
     identity.save(&pool).await.unwrap();
     let options = pool.connect_options().as_ref().clone();
     pool.close().await;
@@ -61,6 +73,11 @@ async fn test_identity_material_survives_reopening_the_database(pool: SqlitePool
         .unwrap();
     assert!(stored == identity);
     assert!(stored.identity_id.is_none());
+    let stored_transient = DeviceIdentity::find_by_instance_id(&reopened, transient_instance.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored_transient == transient);
     reopened.close().await;
 }
 

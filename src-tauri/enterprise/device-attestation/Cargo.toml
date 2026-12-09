@@ -18,11 +18,18 @@ sqlx.workspace = true
 tokio.workspace = true
 tonic.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+defguard-client-device-identity = { path = "../device-identity" }
+
 [dev-dependencies]
 futures-util.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 tokio-stream.workspace = true
 wiremock.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+ciborium = "0.2"
+sha2 = "0.11"
 
 [lints]
 workspace = true

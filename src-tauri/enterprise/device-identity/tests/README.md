@@ -108,6 +108,15 @@ Windows test suite. To run it on its own:
 cargo test -p defguard-client-device-identity --lib --locked test_collects_nv_issuers_across_pages_and_index_boundaries
 ```
 
+On a provisioned Windows 11 machine with `ownerAuthSet`, use the installed
+Defguard service to enroll without prompting or changing the TPM configuration.
+Confirm that Core reports the device as attested. Restart Windows and verify
+that the service can use the same enrolled identity for a possession proof.
+This path requires a usable RSA/SHA-256 storage parent at `0x81000001` and
+empty Endorsement hierarchy authorization. It does not create or replace the
+persistent parent. An existing identity with a transient SRK template keeps
+using that template.
+
 From `src-tauri`, run the hardware tests in an elevated PowerShell:
 
 ```powershell

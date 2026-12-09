@@ -8,16 +8,16 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+sha2 = "0.11"
 thiserror.workspace = true
+tokio.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 picky-asn1 = "0.10"
 picky-asn1-der = "0.5"
 picky-asn1-x509 = "0.15"
-sha2 = "0.10"
 tracing.workspace = true
 x509-parser = "0.18"
-tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tpm2-protocol = "1.2.3"
@@ -29,19 +29,26 @@ windows-sys = { workspace = true, features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 tss-esapi = "7.7"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-device-check = "0.3.2"
+objc2-foundation = "0.3"
+tracing.workspace = true
+
 [lints]
 workspace = true
 
 [dev-dependencies]
-aes = "0.8"
+aes = "0.9"
 base64.workspace = true
-cfb-mode = "0.8"
+cfb-mode = "0.9"
 ciborium.workspace = true
-hmac = "0.12"
-p256 = { version = "0.13", features = ["ecdh", "ecdsa", "pem"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
-rsa = "0.9"
-sha2 = { version = "0.10", features = ["oid"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hmac = "0.13"
+p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pem"] }
+rsa = "0.10"
+sha2 = { version = "0.11", features = ["oid"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 x509-parser = "0.18"

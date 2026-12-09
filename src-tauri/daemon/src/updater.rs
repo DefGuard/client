@@ -25,8 +25,8 @@ use std::{
 };
 
 use defguard_client_common::{
-    release::parse_release_version, PROGRAM_DATA_DIR, UPDATED_ARG, UPDATE_CHECK_PRODUCT,
-    UPDATE_CHECK_URL, UPDATE_WINDOW_EXE_PREFIX, VERSION,
+    release::parse_release_version, PROGRAM_DATA_DIR, RELEASES_DOWNLOAD_URL, UPDATED_ARG,
+    UPDATE_CHECK_PRODUCT, UPDATE_CHECK_URL, UPDATE_WINDOW_EXE_PREFIX, VERSION,
 };
 use defguard_client_proto::defguard::client::v1::{
     UpdateOutcome, UpdateProgress, UpdateStage, UpdateStatus,
@@ -75,7 +75,6 @@ use crate::{
     win_util::{owned_by_local_system, pin_dir, to_wide, SecurityDescriptor},
 };
 
-const DOWNLOAD_URL_BASE: &str = "https://github.com/DefGuard/client/releases/download";
 const MAX_PACKAGE_SIZE: u64 = 512 * 1024 * 1024;
 const POLICY_KEY: &str = r"SOFTWARE\Policies\Defguard";
 const POLICY_DISABLE_VALUE: &str = "DisableAutoUpdate";
@@ -249,7 +248,7 @@ async fn prepare_and_launch(
     let dir = UpdatesDir::recreate()?;
 
     let msi_name = format!("Defguard_{version}_{arch}_en-US.msi");
-    let url = format!("{DOWNLOAD_URL_BASE}/v{version}/{msi_name}");
+    let url = format!("{RELEASES_DOWNLOAD_URL}/v{version}/{msi_name}");
     let msi_path = dir.join(&msi_name);
     let missing = UpdateError::MissingAsset {
         version: version.clone(),

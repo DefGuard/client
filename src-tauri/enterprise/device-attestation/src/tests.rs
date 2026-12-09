@@ -1,20 +1,26 @@
+use defguard_client_core::{
+    enrollment::enrollment_start,
+    version::{CLIENT_PLATFORM_HEADER, CLIENT_VERSION_HEADER, PKG_VERSION},
+};
 use defguard_client_proto::defguard::{
     client_types::EnrollmentStartResponse,
-    device_identity::v2::{
-        attestation_challenge, CredentialChallenge, IdentityState, TpmAttestationIdentity,
-        TpmAttestationResponse,
+    enterprise::attestation::v2::{
+        attestation_challenge, attestation_identity, AppleEvidence, CredentialChallenge,
+        IdentityState, TpmAttestationIdentity, TpmAttestationResponse,
     },
 };
+use tonic::Status;
 use wiremock::{
     matchers::{body_json, header, method, path},
     Mock, MockServer, ResponseTemplate,
 };
 
 use super::*;
-use defguard_client_core::{
-    enrollment::enrollment_start,
-    version::{CLIENT_PLATFORM_HEADER, CLIENT_VERSION_HEADER, PKG_VERSION},
-};
+use crate::backend::status_code;
+
+fn tpm(result: &attestation_challenge_solution::Result) -> bool {
+    matches!(result, attestation_challenge_solution::Result::Tpm(_))
+}
 
 async fn session(server: &MockServer) -> EnrollmentSession {
     Mock::given(method("POST"))
@@ -35,7 +41,7 @@ async fn session(server: &MockServer) -> EnrollmentSession {
         .0
 }
 
-fn public() -> AttestationIdentity {
+pub(crate) fn public() -> AttestationIdentity {
     AttestationIdentity {
         backend: Some(attestation_identity::Backend::Tpm(TpmAttestationIdentity {
             ek_public: vec![0, 1, 255],
@@ -45,7 +51,7 @@ fn public() -> AttestationIdentity {
     }
 }
 
-fn challenge() -> AttestationChallenge {
+pub(crate) fn challenge() -> AttestationChallenge {
     AttestationChallenge {
         session_id: "challenge-session".into(),
         data: vec![0, 255, 1],
@@ -125,9 +131,10 @@ async fn test_finish_preserves_evidence_bytes_and_uses_native_cookie() {
 #[tokio::test]
 async fn test_post_challenge_daemon_failure_is_reported_to_core() {
     let server = MockServer::start().await;
-    let solution = daemon_solution(
+    let solution = backend_solution(
         "challenge-session",
-        Err(Status::unavailable("private diagnostic")),
+        Err(status_code(&Status::unavailable("private diagnostic"))),
+        tpm,
     );
     Mock::given(method("POST"))
         .and(path("/api/v1/enrollment/attestation/finish"))
@@ -169,10 +176,7 @@ async fn test_truncated_finish_response_is_not_treated_as_success() {
         .respond_with(ResponseTemplate::new(200).set_body_string("truncated"))
         .mount(&server)
         .await;
-    let solution = daemon_solution(
-        "challenge-session",
-        Err(Status::deadline_exceeded("timeout")),
-    );
+    let solution = backend_solution("challenge-session", Err(IdentityErrorCode::Timeout), tpm);
     assert!(finish(&session(&server).await, 42, solution).await.is_err());
 }
 
@@ -192,11 +196,11 @@ fn test_daemon_responses_must_match_the_challenge_and_backend() {
         AttestationChallengeSolution {
             session_id: "expected".into(),
             result: Some(attestation_challenge_solution::Result::AppleAppAttest(
-                defguard_client_proto::defguard::device_identity::v2::AppleEvidence::default(),
+                AppleEvidence::default(),
             )),
         },
     ] {
-        let response = daemon_solution("expected", Ok(invalid));
+        let response = backend_solution("expected", Ok(invalid), tpm);
         assert_eq!(response.session_id, "expected");
         assert!(
             matches!(response.result, Some(attestation_challenge_solution::Result::Error(code)) if code == i32::from(IdentityErrorCode::BackendFailure))

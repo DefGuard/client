@@ -1,10 +1,13 @@
 //! Converts daemon IPC messages to and from the TPM backend.
 //!
 //! The caller persists the reloadable identity material and sends it back for each
-//! attestation. The daemon keeps no identity store.
+//! proof operation. The daemon keeps no identity store.
 
 use defguard_client_device_identity as backend;
-use defguard_client_proto::defguard::{client::v1 as ipc, device_identity::v2 as proto};
+use defguard_client_proto::defguard::{
+    client::v1::{self as ipc, tpm_identity_material::StorageParent},
+    enterprise::attestation::v2 as proto,
+};
 use tonic::Status;
 
 #[cfg(test)]
@@ -19,10 +22,10 @@ pub(super) struct PreparedAttestation {
 }
 
 pub(super) async fn create() -> Result<ipc::CreateDeviceIdentityResponse, Status> {
-    let identity = backend::create_identity().await.map_err(creation_error)?;
+    let identity = backend::create_identity().await.map_err(identity_error)?;
     let public = backend::attestation_identity(&identity)
         .await
-        .map_err(creation_error)?;
+        .map_err(identity_error)?;
     let backend::AttestationIdentity::Tpm(public) = public else {
         return Err(Status::unimplemented("Only TPM identities are supported"));
     };
@@ -46,6 +49,12 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
     let backend::Identity::Tpm(identity) = identity else {
         return Err(Status::unimplemented("Only TPM identities are supported"));
     };
+    let storage_parent = match identity.storage_parent {
+        backend::StorageParent::Transient { template } => StorageParent::SrkTemplate(template),
+        backend::StorageParent::Persistent { handle, name } => {
+            StorageParent::PersistentSrk(ipc::TpmPersistentSrk { handle, name })
+        }
+    };
     Ok(ipc::DeviceIdentityMaterial {
         backend: Some(ipc::device_identity_material::Backend::Tpm(
             ipc::TpmIdentityMaterial {
@@ -54,9 +63,7 @@ fn encode_identity(identity: backend::Identity) -> Result<ipc::DeviceIdentityMat
                     public: identity.ek.public,
                     certificate_chain_der: identity.ek.certificate_chain_der,
                 }),
-                storage_parent: Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(
-                    identity.srk_template,
-                )),
+                storage_parent: Some(storage_parent),
                 ak: Some(encode_key(identity.ak)),
                 identity_key: Some(encode_key(identity.identity_key)),
             },
@@ -88,6 +95,7 @@ fn decode_key(key: ipc::TpmKeyBlobs) -> Result<backend::TpmKeyBlobs, Status> {
 
 /// Checks that the caller supplied the fields needed to reload the keys.
 /// The backend interprets the TPM encodings and reloads the objects.
+/// The EK certificate chain can be empty because it is not needed to reload the keys.
 fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Identity, Status> {
     let Some(ipc::device_identity_material::Backend::Tpm(identity)) = identity.backend else {
         return Err(Status::invalid_argument("Missing TPM identity material"));
@@ -101,26 +109,36 @@ fn decode_identity(identity: ipc::DeviceIdentityMaterial) -> Result<backend::Ide
     let identity_key = identity
         .identity_key
         .ok_or_else(|| Status::invalid_argument("Missing identity key blobs"))?;
-    let srk_template = match identity.storage_parent {
-        Some(ipc::tpm_identity_material::StorageParent::SrkTemplate(template)) => {
-            require_bytes(template, "SRK template")?
+    // Reject a missing parent before the daemon attempts to load any keys.
+    let storage_parent = match identity.storage_parent {
+        Some(StorageParent::SrkTemplate(template)) => backend::StorageParent::Transient {
+            template: require_bytes(template, "SRK template")?,
+        },
+        Some(StorageParent::PersistentSrk(srk)) => {
+            if !cfg!(windows) {
+                return Err(Status::invalid_argument(
+                    "Persistent SRK is not supported on this platform",
+                ));
+            }
+            if srk.handle >> 24 != 0x81 || srk.name.is_empty() {
+                return Err(Status::invalid_argument(
+                    "Invalid persistent SRK descriptor",
+                ));
+            }
+            backend::StorageParent::Persistent {
+                handle: srk.handle,
+                name: srk.name,
+            }
         }
-        Some(ipc::tpm_identity_material::StorageParent::PersistentSrk(_)) => {
-            return Err(Status::unimplemented(
-                "Persistent SRK parents are not supported",
-            ));
-        }
-        None => return Err(Status::invalid_argument("Missing SRK template")),
+        None => return Err(Status::invalid_argument("Missing TPM storage parent")),
     };
-    // Templates recreate the EK and the parent of the wrapped key blobs. The EK
-    // certificate chain can be empty because it is not needed to reload the keys.
     Ok(backend::Identity::Tpm(backend::TpmIdentity {
         ek: backend::TpmEndorsementKey {
             template: require_bytes(ek.template, "EK template")?,
             public: require_bytes(ek.public, "EK public area")?,
             certificate_chain_der: ek.certificate_chain_der,
         },
-        srk_template,
+        storage_parent,
         ak: decode_key(ak)?,
         identity_key: decode_key(identity_key)?,
     }))
@@ -181,6 +199,45 @@ pub(super) async fn attest(
     })
 }
 
+pub(super) fn prepare_possession(
+    request: ipc::ProvePossessionRequest,
+) -> Result<(backend::Identity, backend::PossessionChallenge), Status> {
+    let identity = decode_identity(
+        request
+            .identity
+            .ok_or_else(|| Status::invalid_argument("Missing identity material"))?,
+    )?;
+    let data = require_bytes(request.data, "possession challenge data")?;
+    Ok((identity, backend::PossessionChallenge { data }))
+}
+
+pub(super) async fn prove_possession(
+    identity: backend::Identity,
+    challenge: backend::PossessionChallenge,
+) -> Result<proto::Signature, Status> {
+    // The backend signs a digest of the original Core bytes with the reloaded identity key.
+    let proof = backend::prove_possession(&identity, &challenge)
+        .await
+        .map_err(identity_error)?;
+    match proof {
+        backend::PossessionProof::Signature(signature) => Ok(encode_signature(signature)),
+        backend::PossessionProof::AppleAssertion(_) => Err(Status::internal(
+            "TPM possession returned an unexpected backend",
+        )),
+    }
+}
+
+fn encode_signature(signature: backend::Signature) -> proto::Signature {
+    let algorithm = match signature.algorithm {
+        backend::SignatureAlgorithm::EcdsaSha256 => proto::SignatureAlgorithm::EcdsaSha256,
+        backend::SignatureAlgorithm::RsaSsaSha256 => proto::SignatureAlgorithm::RsaSsaSha256,
+    };
+    proto::Signature {
+        algorithm: algorithm.into(),
+        signature: signature.bytes,
+    }
+}
+
 fn encode_attestation(
     response: backend::AttestationResponse,
 ) -> Result<proto::attestation_challenge_solution::Result, Status> {
@@ -195,10 +252,6 @@ fn encode_attestation(
     };
     // Preserve the backend's signature encoding. Core verifies it against the
     // original attestation bytes and the declared algorithm.
-    let algorithm = match evidence.signature.algorithm {
-        backend::SignatureAlgorithm::EcdsaSha256 => proto::SignatureAlgorithm::EcdsaSha256,
-        backend::SignatureAlgorithm::RsaSsaSha256 => proto::SignatureAlgorithm::RsaSsaSha256,
-    };
     Ok(proto::attestation_challenge_solution::Result::Tpm(
         proto::TpmAttestationResponse {
             activation_secret,
@@ -208,17 +261,14 @@ fn encode_attestation(
                 ak_public: evidence.ak_public,
                 identity_public: evidence.identity_public,
                 attest: evidence.attest,
-                signature: Some(proto::Signature {
-                    algorithm: algorithm.into(),
-                    signature: evidence.signature.bytes,
-                }),
+                signature: Some(encode_signature(evidence.signature)),
             }),
         },
     ))
 }
 
-/// Reports key creation failures as RPC statuses because Core has not yet issued a challenge.
-fn creation_error(error: backend::DeviceIdentityError) -> Status {
+/// Reports local TPM failures to callers that handle the connection outcome.
+fn identity_error(error: backend::DeviceIdentityError) -> Status {
     use backend::DeviceIdentityError;
     let message = error.to_string();
     match error {

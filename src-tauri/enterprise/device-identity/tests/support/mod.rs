@@ -7,7 +7,6 @@ use defguard_client_device_identity::{
     SignatureAlgorithm,
 };
 use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
-use rand_core::{OsRng, RngCore};
 
 pub type TestResult<T> = Result<T, String>;
 
@@ -22,7 +21,7 @@ pub fn check(condition: bool, message: &str) -> TestResult<()> {
 /// Builds opaque test input containing a purpose marker and a fresh random nonce.
 pub fn challenge_data(purpose: &str) -> Vec<u8> {
     let mut nonce = [0u8; 32];
-    OsRng.fill_bytes(&mut nonce);
+    getrandom::fill(&mut nonce).expect("read a random nonce");
     [
         b"defguard-contract-v1\0".as_slice(),
         purpose.as_bytes(),
@@ -39,7 +38,7 @@ pub fn prepare_attestation(
     let (challenge, secret) = match metadata {
         AttestationIdentity::Tpm(metadata) => {
             let mut secret = [0u8; 32];
-            OsRng.fill_bytes(&mut secret);
+            getrandom::fill(&mut secret).expect("read a random secret");
             let challenge = tpm::make_credential(metadata, &secret)
                 .expect("prepare an independent software MakeCredential challenge");
             (AttestationChallenge::Tpm(challenge), Some(secret))

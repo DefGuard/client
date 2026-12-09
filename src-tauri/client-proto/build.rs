@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "TpmKeyBlobs",
             "CreateDeviceIdentityResponse",
             "AttestDeviceIdentityRequest",
+            "ProvePossessionRequest",
             "AttestationChallengeSolution",
             "TpmAttestationResponse",
             "AttestationFinishRequest",
@@ -107,7 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "../proto/v1/core/proxy.proto",
                 "../proto/enterprise/v2/posture/posture.proto",
                 "../proto/common/client_types.proto",
-                "../proto/common/device_identity.proto",
+                "../proto/enterprise/v2/attestation/device_identity.proto",
             ],
             &["../proto"],
         )?;

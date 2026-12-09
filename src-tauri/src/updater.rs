@@ -1,5 +1,5 @@
-//! Client side of the Windows self-update: tracks the service's progress for the UI, and hands
-//! over to the standalone update window when the installer is about to run.
+//! Client side of the self-update: tracks progress for the UI. On Windows the service installs the
+//! update and this hands over to the standalone update window, the macOS DMG build updates itself.
 
 use std::{
     io,
@@ -180,8 +180,8 @@ pub async fn take_result(app: &AppHandle) -> Option<UpdateResult> {
     Some(platform::last_result().await)
 }
 
-pub async fn capability() -> UpdateCapability {
-    platform::capability().await
+pub async fn capability(app: &AppHandle) -> UpdateCapability {
+    platform::capability(app).await
 }
 
 /// Removes update window copies left behind by earlier updates.
@@ -323,7 +323,7 @@ mod platform {
         }
     }
 
-    pub(super) async fn capability() -> UpdateCapability {
+    pub(super) async fn capability(_app: &AppHandle) -> UpdateCapability {
         match DAEMON_CLIENT.clone().get_update_status(()).await {
             Ok(response) => UpdateCapability {
                 supported: true,
@@ -340,7 +340,83 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(target_os = "macos", feature = "macos_installer"))]
+mod platform {
+    use std::time::{Duration, Instant};
+
+    use tauri::AppHandle;
+
+    use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState};
+    use crate::self_update;
+
+    const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+
+    pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
+        let capability = capability(app).await;
+        if !capability.supported || capability.disabled_by_policy {
+            return Err(UpdateFailure {
+                message: if capability.disabled_by_policy {
+                    "Automatic updates are disabled by your administrator".into()
+                } else {
+                    "Automatic updates are unavailable in this build".into()
+                },
+                retryable: false,
+            });
+        }
+        let mut last_report: Option<Instant> = None;
+        let version = self_update::install(
+            app,
+            |version, downloaded, total| {
+                if last_report.is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL) {
+                    return;
+                }
+                last_report = Some(Instant::now());
+                set_state(
+                    app,
+                    UpdateState::Downloading {
+                        version: version.to_owned(),
+                        downloaded,
+                        total,
+                    },
+                );
+            },
+            |version| {
+                set_state(
+                    app,
+                    UpdateState::Installing {
+                        version: version.to_owned(),
+                    },
+                );
+            },
+        )
+        .await
+        .map_err(|err| UpdateFailure {
+            message: err.to_string(),
+            retryable: true,
+        })?;
+        info!("Installed version {version}, restarting the application.");
+        app.restart();
+    }
+
+    pub(super) fn clean_up() {}
+
+    pub(super) async fn last_result() -> UpdateResult {
+        UpdateResult {
+            version: String::new(),
+            succeeded: false,
+            message: "The update result is unknown.".into(),
+        }
+    }
+
+    pub(super) async fn capability(app: &AppHandle) -> UpdateCapability {
+        UpdateCapability {
+            supported: self_update::has_pubkey(app),
+            disabled_by_policy: self_update::disabled_by_policy(),
+        }
+    }
+}
+
+#[cfg(not(any(windows, all(target_os = "macos", feature = "macos_installer"))))]
 mod platform {
     use tauri::AppHandle;
 
@@ -348,7 +424,7 @@ mod platform {
 
     pub(super) async fn run(_app: &AppHandle) -> Result<(), UpdateFailure> {
         Err(UpdateFailure {
-            message: "Automatic updates are only supported on Windows".into(),
+            message: "Automatic updates are not supported in this build".into(),
             retryable: false,
         })
     }
@@ -359,11 +435,11 @@ mod platform {
         UpdateResult {
             version: String::new(),
             succeeded: false,
-            message: "Automatic updates are only supported on Windows".into(),
+            message: "Automatic updates are not supported in this build".into(),
         }
     }
 
-    pub(super) async fn capability() -> UpdateCapability {
+    pub(super) async fn capability(_app: &AppHandle) -> UpdateCapability {
         UpdateCapability {
             supported: false,
             disabled_by_policy: false,

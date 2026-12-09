@@ -1,18 +1,18 @@
-use defguard_client_proto::defguard::client::v1::{
-    device_identity_material, tpm_identity_material::StorageParent, DeviceIdentityMaterial,
-};
+use defguard_client_proto::defguard::client::v1::DeviceIdentityMaterial;
 use prost::Message;
 use sqlx::SqliteExecutor;
 use thiserror::Error;
 
+use self::material::validate_material;
 use super::Id;
 
+mod material;
 #[cfg(test)]
 mod tests;
 
 const MATERIAL_VERSION: i64 = 1;
 
-/// The locally persisted TPM identity for an enrolled instance.
+/// The locally persisted device identity for an enrolled instance.
 ///
 /// This type has no `Debug` or Serde implementation because it contains private blobs.
 #[derive(Clone, PartialEq)]
@@ -21,7 +21,7 @@ pub struct DeviceIdentity {
     pub core_device_id: Id,
     /// The identity ID acknowledged by Core. `None` does not rule out a successful Finish.
     pub identity_id: Option<String>,
-    /// Parent-protected key blobs and templates used by the daemon to reload the identity.
+    /// TPM blobs and templates the daemon reloads, or the App Attest key ID.
     pub material: DeviceIdentityMaterial,
 }
 
@@ -139,12 +139,6 @@ impl DeviceIdentity {
         Ok(())
     }
 
-    /// Checks that the local instance and Core device IDs are positive and that the
-    /// optional Core identity ID is nonempty when present.
-    ///
-    /// Requires TPM material with nonempty EK and SRK templates, an EK public area,
-    /// and public and private blobs for the AK and identity key. The EK certificate
-    /// chain may be empty. The TPM backend checks whether the material can be loaded.
     fn validate(&self) -> Result<(), DeviceIdentityError> {
         if self.instance_id <= 0 || self.core_device_id <= 0 {
             return Err(DeviceIdentityError::InvalidState(
@@ -156,37 +150,7 @@ impl DeviceIdentity {
                 "Core identity ID is empty",
             ));
         }
-        let Some(device_identity_material::Backend::Tpm(identity)) = &self.material.backend else {
-            return Err(DeviceIdentityError::InvalidState("TPM material is missing"));
-        };
-        let (Some(ek), Some(ak), Some(key)) = (&identity.ek, &identity.ak, &identity.identity_key)
-        else {
-            return Err(DeviceIdentityError::InvalidState(
-                "EK, AK and identity key material are required",
-            ));
-        };
-        let Some(StorageParent::SrkTemplate(srk_template)) = &identity.storage_parent else {
-            return Err(DeviceIdentityError::InvalidState(
-                "TPM SRK template is missing",
-            ));
-        };
-        if [
-            &ek.template,
-            &ek.public,
-            srk_template,
-            &ak.public,
-            &ak.private,
-            &key.public,
-            &key.private,
-        ]
-        .iter()
-        .any(|bytes| bytes.is_empty())
-        {
-            return Err(DeviceIdentityError::InvalidState(
-                "TPM templates and key blobs must not be empty",
-            ));
-        }
-        Ok(())
+        validate_material(&self.material)
     }
 }
 
