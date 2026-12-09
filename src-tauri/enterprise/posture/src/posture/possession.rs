@@ -11,7 +11,8 @@ use defguard_client_core::{
 };
 #[cfg(target_os = "macos")]
 use defguard_client_device_identity::{
-    prove_possession, Identity, PossessionChallenge as IdentityChallenge, PossessionProof,
+    prove_possession, DeviceIdentityError, Identity, PossessionChallenge as IdentityChallenge,
+    PossessionProof,
 };
 #[cfg(target_os = "macos")]
 use defguard_client_proto::defguard::{
@@ -39,6 +40,14 @@ pub async fn solve_possession_challenge(
         .ok_or_else(|| {
             Error::PostureCheckFailed("No enrolled device identity is available".into())
         })?;
+    solution(identity, challenge, prove).await
+}
+
+async fn solution(
+    identity: DeviceIdentity,
+    challenge: PossessionChallenge,
+    prove: impl AsyncFnOnce(DeviceIdentityMaterial, Vec<u8>) -> Result<Proof, Error>,
+) -> Result<PossessionChallengeSolution, Error> {
     // Core can validate proofs only for a registered identity. Local key material can exist
     // before Core acknowledges it.
     let identity_id = identity.identity_id.ok_or_else(|| {
@@ -82,13 +91,25 @@ async fn prove(material: DeviceIdentityMaterial, data: Vec<u8>) -> Result<Proof,
 
 #[cfg(target_os = "macos")]
 async fn prove(material: DeviceIdentityMaterial, data: Vec<u8>) -> Result<Proof, Error> {
+    prove_with(material, data, prove_possession).await
+}
+
+#[cfg(target_os = "macos")]
+async fn prove_with(
+    material: DeviceIdentityMaterial,
+    data: Vec<u8>,
+    assert: impl AsyncFnOnce(
+        &Identity,
+        &IdentityChallenge,
+    ) -> Result<PossessionProof, DeviceIdentityError>,
+) -> Result<Proof, Error> {
     let Some(device_identity_material::Backend::AppleAppAttestKeyId(key_id)) = material.backend
     else {
         return Err(Error::PostureCheckFailed(
             "The enrolled device identity is not an App Attest key".into(),
         ));
     };
-    let proof = prove_possession(
+    let proof = assert(
         &Identity::AppleAppAttest { key_id },
         &IdentityChallenge { data },
     )
@@ -116,24 +137,4 @@ async fn prove(_material: DeviceIdentityMaterial, _data: Vec<u8>) -> Result<Proo
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use defguard_client_proto::defguard::client::v1::DeviceIdentityMaterial;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn test_macos_proof_needs_an_app_attest_key() {
-        for material in [
-            DeviceIdentityMaterial::default(),
-            DeviceIdentityMaterial {
-                backend: Some(device_identity_material::Backend::Tpm(Default::default())),
-            },
-        ] {
-            assert!(matches!(
-                prove(material, vec![1]).await,
-                Err(Error::PostureCheckFailed(message))
-                    if message == "The enrolled device identity is not an App Attest key"
-            ));
-        }
-    }
-}
+mod tests;
