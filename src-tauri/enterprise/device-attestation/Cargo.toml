@@ -30,3 +30,6 @@ wiremock.workspace = true
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 ciborium = "0.2"
 sha2 = "0.11"
+
+[lints]
+workspace = true

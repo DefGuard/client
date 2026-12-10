@@ -32,7 +32,7 @@ fn test_location(location_mfa_mode: LocationMfaMode) -> Location<Id> {
 #[test]
 fn test_mfa_trigger_payload_uses_legacy_steps_for_upgraded_location() {
     let location = test_location(LocationMfaMode::Internal);
-    assert!(location.mfa_steps.0.is_empty());
+    assert_eq!(location.mfa_steps.0, [] as [LocationMfaStep; 0]);
 
     let payload = mfa_trigger_payload(&location);
 
