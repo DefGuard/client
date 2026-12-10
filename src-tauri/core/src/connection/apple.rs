@@ -1,5 +1,7 @@
 //! Interchangeability and communication with VPNExtension (written in Swift).
 
+mod manager;
+
 use std::{
     collections::HashMap,
     ptr::NonNull,
@@ -13,13 +15,12 @@ use std::{
 
 const OBSERVER_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 const STATS_TIMEOUT: Duration = Duration::from_secs(2);
-const MANAGER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{
-    ns_string, NSArray, NSData, NSDate, NSError, NSNotification, NSNotificationCenter, NSNumber,
-    NSObjectProtocol, NSOperationQueue, NSRunLoop, NSString,
+    ns_string, NSData, NSDate, NSNotification, NSNotificationCenter, NSNumber, NSObjectProtocol,
+    NSOperationQueue, NSRunLoop, NSString,
 };
 use objc2_network_extension::{
     NETunnelProviderManager, NETunnelProviderProtocol, NETunnelProviderSession, NEVPNConnection,
@@ -27,6 +28,8 @@ use objc2_network_extension::{
 };
 use serde::Deserialize;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+pub use manager::ManagerCache;
 
 use crate::{
     database::{
@@ -354,52 +357,7 @@ pub fn manager_for_key_and_value(
     key: &str,
     value: Id,
 ) -> Option<Retained<NETunnelProviderManager>> {
-    let key_string = NSString::from_str(key);
-    let (tx, rx) = channel();
-
-    // Every path must reply, as `handler` keeps the sender alive until this function returns, so
-    // a missing reply would only end with the timeout. Send errors are ignored: once the receiver
-    // timed out nobody is listening, and a panic must not unwind into Objective-C.
-    let handler = RcBlock::new(
-        move |managers_ptr: *mut NSArray<NETunnelProviderManager>, error_ptr: *mut NSError| {
-            if !error_ptr.is_null() {
-                error!("Failed to load tunnel provider managers.");
-                let _ = tx.send(None);
-                return;
-            }
-
-            let Some(managers) = (unsafe { managers_ptr.as_ref() }) else {
-                error!("No managers");
-                let _ = tx.send(None);
-                return;
-            };
-
-            for manager in managers {
-                if let Some(id) = id_from_manager(&manager, &key_string) {
-                    if id == value {
-                        // This is the manager we were looking for.
-                        let _ = tx.send(Some(manager));
-                        return;
-                    }
-                }
-            }
-
-            let _ = tx.send(None);
-        },
-    );
-    unsafe {
-        NETunnelProviderManager::loadAllFromPreferencesWithCompletionHandler(&handler);
-    }
-
-    // The completion handler runs on the main run loop, so waiting without a limit while the main
-    // thread waits on us would freeze the app.
-    match rx.recv_timeout(MANAGER_LOOKUP_TIMEOUT) {
-        Ok(manager) => manager,
-        Err(err) => {
-            warn!("No tunnel provider managers loaded for {key} {value}: {err}");
-            None
-        }
-    }
+    ManagerCache::lock()?.find(key, value)
 }
 
 /// Synchronize locations and tunnels with system settings.
@@ -450,51 +408,11 @@ pub async fn sync_locations_and_tunnels(mtu: Option<u32>) -> Result<(), sqlx::Er
     all_location_ids.sort_unstable();
     all_tunnel_ids.sort_unstable();
 
-    // Same contract as in `manager_for_key_and_value`: reply on every path, ignore send errors.
-    let (tx, rx) = channel();
-    let handler = RcBlock::new(
-        move |managers_ptr: *mut NSArray<NETunnelProviderManager>, error_ptr: *mut NSError| {
-            if !error_ptr.is_null() {
-                error!("Failed to load tunnel provider managers.");
-                let _ = tx.send(());
-                return;
-            }
-
-            let Some(managers) = (unsafe { managers_ptr.as_ref() }) else {
-                error!("No managers");
-                let _ = tx.send(());
-                return;
-            };
-
-            let location_key = NSString::from_str(LOCATION_ID);
-            let tunnel_key = NSString::from_str(TUNNEL_ID);
-            for manager in managers {
-                if let Some(id) = id_from_manager(&manager, &location_key) {
-                    if all_location_ids.binary_search(&id).is_ok() {
-                        // Known location - skip.
-                        continue;
-                    }
-                }
-                if let Some(id) = id_from_manager(&manager, &tunnel_key) {
-                    if all_tunnel_ids.binary_search(&id).is_ok() {
-                        // Known tunnel - skip.
-                        continue;
-                    }
-                }
-                unsafe { manager.removeFromPreferencesWithCompletionHandler(None) };
-            }
-
-            let _ = tx.send(());
-        },
-    );
-    unsafe {
-        NETunnelProviderManager::loadAllFromPreferencesWithCompletionHandler(&handler);
-    }
-
-    if let Err(err) = rx.recv_timeout(MANAGER_LOOKUP_TIMEOUT) {
-        warn!("Skipped removing unknown configurations from system settings: {err}");
+    let Some(mut cache) = ManagerCache::lock() else {
+        warn!("Skipped removing unknown configurations from system settings");
         return Ok(());
-    }
+    };
+    cache.remove_unknown(&all_location_ids, &all_tunnel_ids);
 
     debug!("Removed unknown configurations from system settings.");
 
