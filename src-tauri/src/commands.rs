@@ -346,8 +346,7 @@ pub async fn connect(
 
 /// Checks run before starting MFA, which reaches `connect` only after the user authenticates.
 #[tauri::command(async)]
-pub async fn check_can_connect(location_id: Id) -> Result<(), ConnectError> {
-    let _ = location_id;
+pub async fn check_can_connect() -> Result<(), ConnectError> {
     #[cfg(all(target_os = "macos", feature = "macos_installer"))]
     {
         if !vpn_extension_ready().await {
