@@ -38,6 +38,9 @@ futures-core.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
 
+[build-dependencies]
+static_vcruntime.workspace = true
+
 [[bin]]
 name = "defguard-service"
 path = "src/bin/defguard-service.rs"
