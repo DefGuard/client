@@ -208,7 +208,7 @@ impl TunnelConfiguration {
         // Another process may have created it.
         let existing = ManagerCache::lock()?.find_or_refresh(key, value)?;
         let Some(manager) = existing else {
-            return self.save_new();
+            return self.save_new(key, value);
         };
 
         let Err(reason) = self.save_to(&manager) else {
@@ -225,18 +225,18 @@ impl TunnelConfiguration {
         }
         // Removed outside the app.
         if let Ok(mut cache) = ManagerCache::lock() {
-            cache.forget(&manager);
+            cache.forget(key, value);
         }
-        self.save_new()
+        self.save_new(key, value)
     }
 
-    fn save_new(&self) -> Result<(), String> {
+    fn save_new(&self, key: &'static str, value: Id) -> Result<(), String> {
         let manager = unsafe { NETunnelProviderManager::new() };
         self.save_to(&manager)?;
         // Required before its connection can start.
         load_from_preferences(&manager)?;
         if let Ok(mut cache) = ManagerCache::lock() {
-            cache.insert(manager);
+            cache.insert(key, value, manager);
         }
         Ok(())
     }

@@ -207,8 +207,6 @@ pub struct Stats {
 
 /// Retrieve VPN tunnel statistics from VPNExtension.
 pub fn tunnel_stats(id: Id, connection_type: &ConnectionType) -> Option<Stats> {
-    let plugin_bundle_id = ns_string!(PLUGIN_BUNDLE_ID);
-
     let manager = manager_for_key_and_value(
         match connection_type {
             ConnectionType::Location => LOCATION_ID,
@@ -216,19 +214,6 @@ pub fn tunnel_stats(id: Id, connection_type: &ConnectionType) -> Option<Stats> {
         },
         id,
     )?;
-
-    let vpn_protocol = (unsafe { manager.protocolConfiguration() })?;
-    let Ok(tunnel_protocol) = vpn_protocol.downcast::<NETunnelProviderProtocol>() else {
-        error!("Failed to downcast to NETunnelProviderProtocol");
-        return None;
-    };
-
-    // Sometimes all managers from all apps come through, so filter by bundle ID.
-    if let Some(bundle_id) = unsafe { tunnel_protocol.providerBundleIdentifier() } {
-        if &*bundle_id != plugin_bundle_id {
-            return None;
-        }
-    }
 
     let Ok(session) = unsafe { manager.connection() }.downcast::<NETunnelProviderSession>() else {
         error!("Failed to downcast to NETunnelProviderSession");
@@ -323,20 +308,7 @@ pub fn get_managers_for_tunnels_and_locations(
 
 /// Try to get `Id` out of manager. ID is embedded in configuration dictionary under `key`.
 fn id_from_manager(manager: &NETunnelProviderManager, key: &NSString) -> Option<Id> {
-    let plugin_bundle_id = ns_string!(PLUGIN_BUNDLE_ID);
-
-    let vpn_protocol = (unsafe { manager.protocolConfiguration() })?;
-    let Ok(tunnel_protocol) = vpn_protocol.downcast::<NETunnelProviderProtocol>() else {
-        error!("Failed to downcast to NETunnelProviderProtocol");
-        return None;
-    };
-    // Sometimes all managers from all apps come through, so filter by bundle ID.
-    if let Some(bundle_id) = unsafe { tunnel_protocol.providerBundleIdentifier() } {
-        if &*bundle_id != plugin_bundle_id {
-            return None;
-        }
-    }
-
+    let tunnel_protocol = defguard_protocol(manager)?;
     if let Some(config_dict) = unsafe { tunnel_protocol.providerConfiguration() } {
         if let Some(any_object) = config_dict.objectForKey(key) {
             let Ok(id) = any_object.downcast::<NSNumber>() else {
@@ -350,11 +322,28 @@ fn id_from_manager(manager: &NETunnelProviderManager, key: &NSString) -> Option<
     None
 }
 
+/// `None` for managers of other VPN apps, which macOS sometimes returns too.
+fn defguard_protocol(
+    manager: &NETunnelProviderManager,
+) -> Option<Retained<NETunnelProviderProtocol>> {
+    let vpn_protocol = (unsafe { manager.protocolConfiguration() })?;
+    let Ok(tunnel_protocol) = vpn_protocol.downcast::<NETunnelProviderProtocol>() else {
+        error!("Failed to downcast to NETunnelProviderProtocol");
+        return None;
+    };
+    if let Some(bundle_id) = unsafe { tunnel_protocol.providerBundleIdentifier() } {
+        if &*bundle_id != ns_string!(PLUGIN_BUNDLE_ID) {
+            return None;
+        }
+    }
+    Some(tunnel_protocol)
+}
+
 /// Try to find [`NETunnelProviderManager`] in system settings that matches key and value.
 /// Key is usually `locationId` or `tunnelId`.
 #[must_use]
 pub fn manager_for_key_and_value(
-    key: &str,
+    key: &'static str,
     value: Id,
 ) -> Option<Retained<NETunnelProviderManager>> {
     ManagerCache::lock().ok()?.find(key, value)
