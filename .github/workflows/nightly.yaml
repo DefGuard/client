@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "0 23 * * *"
   workflow_dispatch:
+    inputs:
+      index_only:
+        description: "Prune and rebuild the index without building packages"
+        type: boolean
+        default: false
 
 env:
   S3_BUCKET: nightly.defguard.net
@@ -11,6 +16,7 @@ env:
 
 jobs:
   stable-2-x:
+    if: ${{ !inputs.index_only }}
     uses: ./.github/workflows/nightly-build-2x.yaml
     with:
       branch: stable/2.x
@@ -21,7 +27,7 @@ jobs:
 
   dev:
     needs: stable-2-x
-    if: always()
+    if: ${{ always() && !inputs.index_only }}
     uses: ./.github/workflows/nightly-build-2x.yaml
     with:
       branch: dev
@@ -80,10 +86,15 @@ jobs:
           VERSION_STABLE_2_X: ${{ needs.stable-2-x.outputs.version }}
           VERSION_DEV: ${{ needs.dev.outputs.version }}
         run: |
+          # A skipped or failed build keeps the version stored by the last successful one.
+          aws s3 cp "s3://${S3_BUCKET}/versions.json" previous-versions.json \
+            || echo '{}' > previous-versions.json
           jq -n \
-            --arg stable_2_x "${VERSION_STABLE_2_X:-unknown}" \
-            --arg dev "${VERSION_DEV:-unknown}" \
-            '{"stable-2.x": $stable_2_x, "dev": $dev}' > versions.json
+            --slurpfile previous previous-versions.json \
+            --arg stable_2_x "${VERSION_STABLE_2_X}" \
+            --arg dev "${VERSION_DEV}" \
+            '$previous[0] + ({"stable-2.x": $stable_2_x, "dev": $dev}
+              | with_entries(select(.value != "")))' > versions.json
 
           aws s3api list-objects-v2 \
             --bucket "${S3_BUCKET}" \
@@ -114,3 +125,4 @@ jobs:
           cat index.html
           aws s3 cp --acl public-read --content-type text/html \
             index.html "s3://${S3_BUCKET}/index.html"
+          aws s3 cp versions.json "s3://${S3_BUCKET}/versions.json"
