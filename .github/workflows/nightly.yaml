@@ -45,7 +45,35 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y awscli jq
 
+      # Keeps the newest 30 commits per branch folder
+      - name: Prune old builds
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_NIGHTLY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_KEY_NIGHTLY }}
+        run: |
+          aws s3api list-objects-v2 \
+            --bucket "${S3_BUCKET}" \
+            --prefix "${S3_PREFIX}/" \
+            --query 'Contents[?Size > `0`].{key: Key, modified: LastModified}' \
+            --output json > prune-objects.json
+
+          jq -r --argjson keep 30 '
+            (. // [])
+            | map(select(.key | split("/") | length == 3))
+            | group_by(.key | split("/")[1])
+            | .[]
+            | group_by(.key | split("/")[2] | sub("\\.[^.]+$"; "") | split("-") | last)
+            | sort_by(map(.modified) | max) | reverse
+            | .[$keep:] | flatten | .[].key
+          ' prune-objects.json > prune-keys.txt
+
+          cat prune-keys.txt
+          while read -r key; do
+            aws s3 rm "s3://${S3_BUCKET}/${key}"
+          done < prune-keys.txt
+
       - name: Generate and upload index.html
+        if: ${{ !cancelled() }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_NIGHTLY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_KEY_NIGHTLY }}
