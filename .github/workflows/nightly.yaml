@@ -30,22 +30,10 @@ jobs:
       aws_region: eu-central-1
     secrets: inherit
 
-  main:
-    needs: dev
-    if: always()
-    uses: ./.github/workflows/nightly-build-1x.yaml
-    with:
-      branch: main
-      s3_bucket: nightly.defguard.net
-      s3_prefix: defguard-client
-      aws_region: eu-central-1
-    secrets: inherit
-
   update-index:
     needs:
       - release-2-1
       - dev
-      - main
     if: always()
     runs-on:
       - self-hosted
@@ -63,13 +51,11 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_KEY_NIGHTLY }}
           VERSION_RELEASE_2_1: ${{ needs.release-2-1.outputs.version }}
           VERSION_DEV: ${{ needs.dev.outputs.version }}
-          VERSION_MAIN: ${{ needs.main.outputs.version }}
         run: |
           jq -n \
             --arg release_2_1 "${VERSION_RELEASE_2_1:-unknown}" \
             --arg dev "${VERSION_DEV:-unknown}" \
-            --arg main "${VERSION_MAIN:-unknown}" \
-            '{"release-2.1": $release_2_1, "dev": $dev, "main": $main}' > versions.json
+            '{"release-2.1": $release_2_1, "dev": $dev}' > versions.json
 
           aws s3api list-objects-v2 \
             --bucket "${S3_BUCKET}" \
