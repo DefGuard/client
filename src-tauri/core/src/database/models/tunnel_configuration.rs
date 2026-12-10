@@ -168,43 +168,25 @@ impl TunnelConfiguration {
         dict.into_super()
     }
 
+    fn key_and_value(&self) -> Option<(&'static str, Id)> {
+        match (self.location_id, self.tunnel_id) {
+            (Some(location_id), None) => Some((LOCATION_ID, location_id)),
+            (None, Some(tunnel_id)) => Some((TUNNEL_ID, tunnel_id)),
+            _ => None,
+        }
+    }
+
     /// Try to find `NETunnelProviderManager` for this configuration, based on location ID or
     /// tunnel ID.
     #[must_use]
     pub fn tunnel_provider_manager(&self) -> Option<Retained<NETunnelProviderManager>> {
-        let (key, value) = match (self.location_id, self.tunnel_id) {
-            (Some(location_id), None) => (LOCATION_ID, location_id),
-            (None, Some(tunnel_id)) => (TUNNEL_ID, tunnel_id),
-            _ => return None,
-        };
-
+        let (key, value) = self.key_and_value()?;
         manager_for_key_and_value(key, value)
     }
 
     /// Create or update system VPN settings with this configuration.
     pub fn save(&self) -> Result<(), Error> {
-        let result = match self.tunnel_provider_manager() {
-            Some(manager) => self.save_to(&manager).or_else(|reason| {
-                // Cached managers go stale when settings change outside the app.
-                warn!(
-                    "Failed to save tunnel configuration for {}, retrying with it reloaded from \
-                    system settings: {reason}",
-                    self.name
-                );
-                if load_from_preferences(&manager).is_ok() {
-                    self.save_to(&manager)
-                } else {
-                    // Removed outside the app.
-                    if let Some(mut cache) = ManagerCache::lock() {
-                        cache.forget(&manager);
-                    }
-                    self.save_new()
-                }
-            }),
-            None => self.save_new(),
-        };
-
-        result
+        self.save_or_create()
             .inspect(|()| {
                 debug!(
                     "Saved tunnel configuration for {} to system settings",
@@ -219,12 +201,41 @@ impl TunnelConfiguration {
             })
     }
 
+    fn save_or_create(&self) -> Result<(), String> {
+        let (key, value) = self
+            .key_and_value()
+            .ok_or("configuration has neither location nor tunnel ID")?;
+        // Another process may have created it.
+        let existing = ManagerCache::lock()?.find_or_refresh(key, value)?;
+        let Some(manager) = existing else {
+            return self.save_new();
+        };
+
+        let Err(reason) = self.save_to(&manager) else {
+            return Ok(());
+        };
+        // Cached managers go stale when settings change outside the app.
+        warn!(
+            "Failed to save tunnel configuration for {}, retrying with it reloaded from system \
+            settings: {reason}",
+            self.name
+        );
+        if load_from_preferences(&manager).is_ok() {
+            return self.save_to(&manager);
+        }
+        // Removed outside the app.
+        if let Ok(mut cache) = ManagerCache::lock() {
+            cache.forget(&manager);
+        }
+        self.save_new()
+    }
+
     fn save_new(&self) -> Result<(), String> {
         let manager = unsafe { NETunnelProviderManager::new() };
         self.save_to(&manager)?;
         // Required before its connection can start.
         load_from_preferences(&manager)?;
-        if let Some(mut cache) = ManagerCache::lock() {
+        if let Ok(mut cache) = ManagerCache::lock() {
             cache.insert(manager);
         }
         Ok(())
@@ -260,30 +271,27 @@ impl TunnelConfiguration {
 
     /// Start tunnel for this configuration.
     pub fn start_tunnel(&self) {
-        if let Some(provider_manager) = self.tunnel_provider_manager() {
-            if let Err(err) =
-                unsafe { provider_manager.connection().startVPNTunnelAndReturnError() }
-            {
-                error!("Failed to start VPN: {err}");
-            } else {
-                OBSERVER_COMMS
-                    .0
-                    .lock()
-                    .expect("Failed to lock observer sender")
-                    .send((
-                        self.location_id
-                            .map_or_else(|| TUNNEL_ID, |_location_id| LOCATION_ID),
-                        self.location_id.or(self.tunnel_id).unwrap(),
-                    ))
-                    .expect("Failed to send to observer channel");
-                info!("VPN started");
-            }
-        } else {
+        let Some(provider_manager) = self.tunnel_provider_manager() else {
             debug!(
                 "Couldn't find configuration from system settings for {}",
                 self.name
             );
+            return;
+        };
+        if let Err(err) = unsafe { provider_manager.connection().startVPNTunnelAndReturnError() } {
+            error!("Failed to start VPN: {err}");
+            return;
         }
+        // `Some`, as a manager was found.
+        if let Some(key_and_value) = self.key_and_value() {
+            OBSERVER_COMMS
+                .0
+                .lock()
+                .expect("Failed to lock observer sender")
+                .send(key_and_value)
+                .expect("Failed to send to observer channel");
+        }
+        info!("VPN started");
     }
 }
 
@@ -402,7 +410,7 @@ impl Location<Id> {
 
     /// Remove configuration from system settings for [`Location`].
     pub fn remove_config(&self) {
-        if !ManagerCache::lock().is_some_and(|mut cache| cache.remove(LOCATION_ID, self.id)) {
+        if !ManagerCache::lock().is_ok_and(|mut cache| cache.remove(LOCATION_ID, self.id)) {
             debug!(
                 "Couldn't find configuration in system settings for location {}",
                 self.name
@@ -536,7 +544,7 @@ impl Tunnel<Id> {
 
     /// Remove configuration from system settings for [`Tunnel`].
     pub fn remove_config(&self) {
-        if !ManagerCache::lock().is_some_and(|mut cache| cache.remove(TUNNEL_ID, self.id)) {
+        if !ManagerCache::lock().is_ok_and(|mut cache| cache.remove(TUNNEL_ID, self.id)) {
             debug!(
                 "Couldn't find configuration in system settings for tunnel {}",
                 self.name

@@ -357,7 +357,7 @@ pub fn manager_for_key_and_value(
     key: &str,
     value: Id,
 ) -> Option<Retained<NETunnelProviderManager>> {
-    ManagerCache::lock()?.find(key, value)
+    ManagerCache::lock().ok()?.find(key, value)
 }
 
 /// Synchronize locations and tunnels with system settings.
@@ -408,9 +408,12 @@ pub async fn sync_locations_and_tunnels(mtu: Option<u32>) -> Result<(), sqlx::Er
     all_location_ids.sort_unstable();
     all_tunnel_ids.sort_unstable();
 
-    let Some(mut cache) = ManagerCache::lock() else {
-        warn!("Skipped removing unknown configurations from system settings");
-        return Ok(());
+    let mut cache = match ManagerCache::lock() {
+        Ok(cache) => cache,
+        Err(err) => {
+            warn!("Skipped removing unknown configurations from system settings: {err}");
+            return Ok(());
+        }
     };
     cache.remove_unknown(&all_location_ids, &all_tunnel_ids);
 
