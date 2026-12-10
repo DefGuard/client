@@ -138,7 +138,6 @@ jobs:
     uses: ./.github/workflows/release-macos.yaml
     secrets: inherit
 
-  # The nightly index lists the bucket only when the Nightly builds workflow runs.
   rebuild-nightly-index:
     needs: build-macos-dmg
     runs-on: ubuntu-latest
