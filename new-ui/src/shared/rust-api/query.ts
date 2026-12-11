@@ -102,13 +102,27 @@ export const getAutostartEnabledQueryOptions = queryOptions({
 export const getLatestAppVersionQueryOptions = queryOptions({
   queryKey: ['latest-app-version'] as const,
   queryFn: () => api.getLatestAppVersion(),
+  // the backend polls this and pushes results as AppVersionFetch events
+  staleTime: 60 * 60 * 1000,
 });
 
-// Fixed for the build, so fetch once.
-export const getCanInstallUpdateQueryOptions = queryOptions({
-  queryKey: ['can-install-update'] as const,
-  queryFn: () => api.canInstallUpdate(),
+export const getUpdateStateQueryOptions = queryOptions({
+  queryKey: ['update-state'] as const,
+  queryFn: () => api.getUpdateState(),
+  // kept current by UpdateStateChanged events
   staleTime: Infinity,
+});
+
+export const getUpdateWindowStateQueryOptions = queryOptions({
+  queryKey: ['update-window-state'] as const,
+  queryFn: () => api.getUpdateWindowState(),
+});
+
+export const getUpdateCapabilityQueryOptions = queryOptions({
+  queryKey: ['update-capability'] as const,
+  queryFn: () => api.getUpdateCapability(),
+  // policy changes unannounced, so always revalidate
+  staleTime: 0,
 });
 
 export const getProvisioningConfigQueryOptions = queryOptions({

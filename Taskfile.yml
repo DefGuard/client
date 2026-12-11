@@ -73,8 +73,7 @@ tasks:
   build:
     desc: Build the frontend and the Tauri bundle (unsigned MSI on Windows).
     cmds:
-      - cmd: pnpm build
-        dir: new-ui
+      - pnpm -C new-ui build
       - cmd: cargo tauri build --config src-tauri/tauri.local.conf.json
         platforms: [windows]
       - cmd: cargo tauri build
@@ -84,10 +83,9 @@ tasks:
     desc: Build the Linux client and install both frontend dependency sets.
     platforms: [linux]
     cmds:
-      - cmd: pnpm install --frozen-lockfile && pnpm build
-        dir: new-ui
-      - cmd: pnpm install --frozen-lockfile
-        dir: e2e
+      - pnpm -C new-ui install --frozen-lockfile
+      - pnpm -C new-ui build
+      - pnpm -C e2e install --frozen-lockfile
       - cargo tauri build
 
   e2e-provision:

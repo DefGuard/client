@@ -149,7 +149,12 @@ export const TauriCommand = {
   GetPlatformHeader: 'get_platform_header',
   GetLatestAppVersion: 'get_latest_app_version',
   StartUpdate: 'start_update',
-  CanInstallUpdate: 'can_install_update',
+  CancelUpdate: 'cancel_update',
+  GetUpdateState: 'get_update_state',
+  GetUpdateCapability: 'get_update_capability',
+  TakeUpdateResult: 'take_update_result',
+  GetUpdateWindowState: 'get_update_window_state',
+  RestartFromUpdateWindow: 'restart_from_update_window',
   GetClientBuildVersion: 'get_client_build_version',
   OpenLink: 'open_link',
   StartGlobalLogWatcher: 'start_global_logwatcher',
@@ -209,6 +214,10 @@ export const TauriEvent = {
   // The compact view emits this event to the full view.
   RouteConflict: 'route-conflict',
   SystemExtensionRequired: 'system-extension-required',
+  UpdateStateChanged: 'update-state-changed',
+  OpenUpdatePage: 'open-update-page',
+  UpdateFinished: 'update-finished',
+  UpdateWindowStateChanged: 'update-window-state-changed',
 } as const;
 
 export type TauriEventValue = (typeof TauriEvent)[keyof typeof TauriEvent];
@@ -438,6 +447,34 @@ export type NewAppVersionInfo = {
   update_url: string;
   summary?: string | null;
   notes?: string | null;
+  update_available: boolean;
+};
+
+/** Mirrors `ActiveStage` in src-tauri/src/updater/mod.rs. */
+export type ActiveUpdateStage =
+  | { stage: 'checking' }
+  | { stage: 'downloading'; version: string; downloaded: number; total: number | null }
+  | { stage: 'verifying'; version: string }
+  | { stage: 'installing'; version: string };
+
+/** Mirrors `UpdateState` in src-tauri/src/updater/mod.rs. */
+export type UpdateState =
+  | { phase: 'idle' }
+  | ({ phase: 'active' } & ActiveUpdateStage)
+  | { phase: 'failed'; version: string; message: string; retryable: boolean };
+
+/** Mirrors `UpdateWindowState` in src-tauri/src/updater/windows/update_window.rs. */
+export type UpdateWindowState = 'in_progress' | 'failed';
+
+export type UpdateCapability = {
+  supported: boolean;
+  disabled_by_policy: boolean;
+};
+
+export type UpdateResult = {
+  version: string;
+  succeeded: boolean;
+  message: string;
 };
 
 export type ProvisioningConfig = {

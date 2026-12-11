@@ -4,6 +4,8 @@
   --icon: var(--c-white-80);
   --icon-size: 20px;
 
+  border: none;
+  padding: 0;
   border-radius: 8px;
   height: var(--size);
   width: var(--size);
@@ -15,6 +17,11 @@
   cursor: pointer;
 
   @include animate(background);
+
+  &:focus-visible {
+    outline: 2px solid var(--fg-white-100);
+    outline-offset: 2px;
+  }
 
   svg {
     --icon-color: var(--icon);

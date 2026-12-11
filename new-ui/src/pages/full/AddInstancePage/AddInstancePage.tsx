@@ -32,8 +32,8 @@ type FormFields = z.infer<typeof formSchema>;
 
 export const AddInstancePage = () => {
   const navigate = useNavigate();
-  const { deviceName } = useLoaderData({ from: '/full/_default/add/instance' });
-  const searchValues = useSearch({ from: '/full/_default/add/instance' });
+  const { deviceName } = useLoaderData({ from: '/_app/full/_default/add/instance' });
+  const searchValues = useSearch({ from: '/_app/full/_default/add/instance' });
 
   const hasInitialValues = isPresent(searchValues.token) && isPresent(searchValues.url);
 

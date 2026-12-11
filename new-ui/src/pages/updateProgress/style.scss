@@ -1,0 +1,10 @@
+#update-progress-page {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+  height: 100dvh;
+  padding: var(--spacing-2xl) var(--spacing-xl) var(--spacing-xl);
+  box-sizing: border-box;
+  text-align: center;
+  user-select: none;
+}

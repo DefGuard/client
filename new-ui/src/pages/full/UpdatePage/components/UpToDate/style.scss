@@ -1,0 +1,42 @@
+.up-to-date {
+  --icon-color: var(--fg-white-100);
+
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: var(--spacing-lg);
+  height: 100%;
+  text-align: center;
+  user-select: none;
+
+  & > .badge {
+    display: flex;
+    flex-flow: row;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    box-sizing: border-box;
+    border: var(--border-1) dashed var(--fg-white-40);
+    border-radius: var(--radius-full);
+  }
+
+  & > .text {
+    display: flex;
+    flex-flow: column;
+    align-items: center;
+    justify-content: flex-start;
+    row-gap: var(--spacing-xs);
+
+    & > .title {
+      font: var(--t-body-sm-500);
+      color: var(--fg-white-100);
+    }
+
+    & > .description {
+      font: var(--t-body-xs-400);
+      color: var(--fg-white-70);
+    }
+  }
+}

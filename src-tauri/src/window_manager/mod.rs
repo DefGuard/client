@@ -52,29 +52,11 @@ const WINDOW_GAP: f64 = 20.0;
 const WINDOW_TITLE: &str = "Defguard";
 
 #[must_use]
-pub fn compact_view_ui_url() -> WebviewUrl {
+pub(crate) fn ui_url(route: &str) -> WebviewUrl {
     if cfg!(any(defguard_client_dev)) {
-        WebviewUrl::External("http://localhost:5072/compact/".parse().unwrap())
+        WebviewUrl::External(format!("http://localhost:5072/{route}").parse().unwrap())
     } else {
-        WebviewUrl::App("compact/".into())
-    }
-}
-
-#[must_use]
-pub fn full_view_ui_url() -> WebviewUrl {
-    if cfg!(any(defguard_client_dev)) {
-        WebviewUrl::External("http://localhost:5072/full/".parse().unwrap())
-    } else {
-        WebviewUrl::App("full/".into())
-    }
-}
-
-#[must_use]
-pub fn welcome_ui_url() -> WebviewUrl {
-    if cfg!(any(defguard_client_dev)) {
-        WebviewUrl::External("http://localhost:5072/welcome/".parse().unwrap())
-    } else {
-        WebviewUrl::App("welcome/".into())
+        WebviewUrl::App(route.into())
     }
 }
 
@@ -232,7 +214,7 @@ pub struct WindowManager;
 
 impl WindowManager {
     pub fn build_tray_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-        let window = WebviewWindowBuilder::new(app, COMPACT_WINDOW_ID, compact_view_ui_url())
+        let window = WebviewWindowBuilder::new(app, COMPACT_WINDOW_ID, ui_url("compact/"))
             .title(WINDOW_TITLE)
             .inner_size(COMPACT_WINDOW_WIDTH, COMPACT_WINDOW_HEIGHT)
             // tao on Linux applies resizable(false) only after the first configure event,
@@ -258,7 +240,7 @@ impl WindowManager {
     }
 
     pub fn build_full_view_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-        let window = WebviewWindowBuilder::new(app, FULL_VIEW_WINDOW_ID, full_view_ui_url())
+        let window = WebviewWindowBuilder::new(app, FULL_VIEW_WINDOW_ID, ui_url("full/"))
             .title(WINDOW_TITLE)
             .inner_size(FULL_VIEW_WINDOW_WIDTH, FULL_VIEW_WINDOW_HEIGHT)
             .min_inner_size(FULL_VIEW_WINDOW_WIDTH, FULL_VIEW_WINDOW_HEIGHT)
@@ -275,7 +257,7 @@ impl WindowManager {
     }
 
     pub fn build_welcome_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-        let window = WebviewWindowBuilder::new(app, WELCOME_WINDOW_ID, welcome_ui_url())
+        let window = WebviewWindowBuilder::new(app, WELCOME_WINDOW_ID, ui_url("welcome/"))
             .title(WINDOW_TITLE)
             .inner_size(WELCOME_WINDOW_WIDTH, WELCOME_WINDOW_HEIGHT)
             .resizable(false)

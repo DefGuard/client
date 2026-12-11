@@ -33,7 +33,7 @@ use defguard_core::{
     },
     mfa_contract::MfaContract,
     proto::{
-        client::v1::{ListInterfacesResponse, StartUpdateResponse},
+        client::v1::{ListInterfacesResponse, UpdateProgress, UpdateStatus},
         enterprise::posture::v2::DevicePostureData,
     },
     ConnectionType,
@@ -62,6 +62,7 @@ struct MockDaemon {
 #[tonic::async_trait]
 impl DesktopDaemonService for MockDaemon {
     type ReadInterfaceDataStream = ReceiverStream<StreamItem>;
+    type StartUpdateStream = ReceiverStream<Result<UpdateProgress, Status>>;
 
     async fn create_device_identity(
         &self,
@@ -160,7 +161,11 @@ impl DesktopDaemonService for MockDaemon {
     async fn start_update(
         &self,
         _req: Request<()>,
-    ) -> Result<Response<StartUpdateResponse>, Status> {
+    ) -> Result<Response<Self::StartUpdateStream>, Status> {
+        Err(Status::unimplemented("not mocked"))
+    }
+
+    async fn get_update_status(&self, _req: Request<()>) -> Result<Response<UpdateStatus>, Status> {
         Err(Status::unimplemented("not mocked"))
     }
 }

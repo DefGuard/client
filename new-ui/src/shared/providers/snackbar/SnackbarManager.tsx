@@ -26,6 +26,7 @@ export const SnackbarManager = ({ children }: PropsWithChildren) => {
   const nextSnackRef = useRef<SnackbarConfig | null>(null);
   // if active is busy, so we won't need to update the effect
   const activeBusyRef = useRef(false);
+  const activePersistentRef = useRef(false);
 
   const closeActiveSnackbar = useCallback(() => {
     setVisible(false);
@@ -36,13 +37,15 @@ export const SnackbarManager = ({ children }: PropsWithChildren) => {
 
   const setupAutoClose = useCallback(
     (config: SnackbarConfig) => {
-      if (config.variant === SnackbarVariant.Loading || config.dismissible) {
+      if (config.persistent) {
+        cancelAutoClose();
+      } else if (config.variant === SnackbarVariant.Loading || config.dismissible) {
         startAutoCloseSnackbar(fallbackTimeout);
       } else {
         startAutoCloseSnackbar(regularTimeout);
       }
     },
-    [startAutoCloseSnackbar],
+    [startAutoCloseSnackbar, cancelAutoClose],
   );
 
   const handleSnackbarDismiss = useCallback(() => {
@@ -70,8 +73,11 @@ export const SnackbarManager = ({ children }: PropsWithChildren) => {
     const sub = useSnackbarStore.getState().snackSubject.subscribe((snackbar) => {
       if (activeBusyRef.current) {
         nextSnackRef.current = snackbar;
+        if (activePersistentRef.current) {
+          cancelAutoClose();
+          setVisible(false);
+        }
       } else {
-        // there isn't any active snackbar
         setActiveSnackbar(snackbar);
         setupAutoClose(snackbar);
         setVisible(true);
@@ -81,7 +87,11 @@ export const SnackbarManager = ({ children }: PropsWithChildren) => {
     return () => {
       sub.unsubscribe();
     };
-  }, [setupAutoClose]);
+  }, [setupAutoClose, cancelAutoClose]);
+
+  useEffect(() => {
+    activePersistentRef.current = activeSnackbar?.persistent ?? false;
+  }, [activeSnackbar]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: updates active snackbar's
   useEffect(() => {

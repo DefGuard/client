@@ -37,9 +37,9 @@ export const SnackbarElement = ({
   const icon = useMemo(() => {
     if (data.icon) return data.icon;
     const variant = data.variant ?? SnackbarVariant.Default;
-    if (variant === SnackbarVariant.Success) return IconKind.Check;
+    if (variant === SnackbarVariant.Success) return IconKind.CheckFilled;
     if (variant === SnackbarVariant.Error) return IconKind.WarningFilled;
-    if (variant === SnackbarVariant.Default) return IconKind.CheckFilled;
+    if (variant === SnackbarVariant.Default) return IconKind.Check;
     return null;
   }, [data.icon, data.variant]);
 
@@ -95,7 +95,7 @@ export const SnackbarElement = ({
             <span>{data.action.text}</span>
           </button>
         )}
-        {isPresent(data.dismissible) && (
+        {data.dismissible && (
           <InteractionBox onClick={onClose} interactionSize={26}>
             <Icon icon="close" size={20} />
           </InteractionBox>

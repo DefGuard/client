@@ -23,7 +23,10 @@ export const Fold = ({
         folded: !open,
       })}
     >
-      <div className={clsx('fold-content', contentClassName)}>{children}</div>
+      {/* clipping alone leaves hidden controls reachable by keyboard */}
+      <div className={clsx('fold-content', contentClassName)} inert={!open}>
+        {children}
+      </div>
     </div>
   );
 };

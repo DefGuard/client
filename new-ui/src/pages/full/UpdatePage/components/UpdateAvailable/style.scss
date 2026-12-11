@@ -1,0 +1,71 @@
+.update-available {
+  display: flex;
+  flex-flow: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  row-gap: var(--spacing-xl);
+
+  & > .title {
+    font: var(--t-h4);
+    color: var(--fg-white-100);
+  }
+
+  & > .description {
+    font: var(--t-body-sm-400);
+    color: var(--fg-white-70);
+
+    & > .link {
+      padding: 0;
+      margin: 0;
+      border: none;
+      background: none;
+      font: inherit;
+      color: var(--fg-white-100);
+      text-decoration: underline;
+      cursor: pointer;
+    }
+  }
+
+  & > .actions {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--spacing-md) var(--spacing-md);
+  }
+
+  & > .note {
+    font: var(--t-body-xs-400);
+    color: var(--fg-white-70);
+  }
+
+  & > .notes {
+    display: flex;
+    flex-flow: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    row-gap: var(--spacing-sm);
+    font: var(--t-body-xs-400);
+    color: var(--fg-white-80);
+
+    a {
+      color: var(--fg-action);
+      text-decoration: underline;
+    }
+
+    ul {
+      display: flex;
+      flex-flow: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      row-gap: var(--spacing-xs);
+      padding-left: var(--spacing-lg);
+    }
+
+    h1,
+    h2,
+    h3 {
+      color: var(--fg-white-100);
+    }
+  }
+}

@@ -1,5 +1,5 @@
 use std::{
-    os::windows::io::RawHandle,
+    os::windows::io::{AsRawHandle, RawHandle},
     pin::Pin,
     task::{Context, Poll},
 };
@@ -15,7 +15,10 @@ use tracing::{debug, error, info};
 use windows_sys::Win32::{
     Foundation::{HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX},
-    System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES},
+    System::Pipes::{
+        CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId, PIPE_TYPE_BYTE,
+        PIPE_UNLIMITED_INSTANCES,
+    },
 };
 
 use crate::win_util::{to_wide, SecurityDescriptor};
@@ -40,10 +43,27 @@ impl TonicNamedPipeServer {
     }
 }
 
-impl Connected for TonicNamedPipeServer {
-    type ConnectInfo = ();
+/// The process on the other end of a pipe connection, available in request extensions.
+#[derive(Clone, Copy, Debug)]
+pub struct PipeClient {
+    pub pid: u32,
+    pub session_id: u32,
+}
 
-    fn connect_info(&self) -> Self::ConnectInfo {}
+impl Connected for TonicNamedPipeServer {
+    type ConnectInfo = Option<PipeClient>;
+
+    fn connect_info(&self) -> Self::ConnectInfo {
+        let handle = self.inner.as_raw_handle();
+        let mut pid = 0;
+        let mut session_id = 0;
+        // SAFETY: the handle belongs to a connected pipe instance owned by `self`.
+        let known = unsafe {
+            GetNamedPipeClientProcessId(handle, &mut pid) != 0
+                && GetNamedPipeClientSessionId(handle, &mut session_id) != 0
+        };
+        known.then_some(PipeClient { pid, session_id })
+    }
 }
 
 impl AsyncRead for TonicNamedPipeServer {

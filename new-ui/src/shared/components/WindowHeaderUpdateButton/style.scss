@@ -1,0 +1,41 @@
+.window-header-update-button {
+  --update-gradient-end: var(--bg-white-100);
+
+  display: inline-flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  margin: 0;
+  padding: 0 var(--spacing-sm);
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-white-100);
+  background-image: linear-gradient(
+    180deg,
+    var(--bg-white-100) 0%,
+    var(--update-gradient-end) 100%
+  );
+  cursor: pointer;
+  user-select: none;
+
+  @include animate(--update-gradient-end);
+
+  &:hover {
+    --update-gradient-end: #b2c8ff;
+  }
+
+  & > .text {
+    font: var(--t-body-xxs-500);
+    color: var(--fg-action);
+    white-space: nowrap;
+  }
+}
+
+// background-image cannot transition, a typed color stop can
+@property --update-gradient-end {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: rgb(255 255 255);
+}

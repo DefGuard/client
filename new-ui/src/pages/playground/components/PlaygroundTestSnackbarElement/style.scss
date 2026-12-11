@@ -1,0 +1,27 @@
+.playground-test-snackbar-element {
+  display: flex;
+  flex-flow: column;
+  align-items: stretch;
+  gap: var(--spacing-xl);
+  width: 800px;
+  padding: 0 var(--spacing-xl);
+  box-sizing: border-box;
+
+  h3 {
+    margin: 0;
+    font: var(--t-body-sm-600);
+    text-align: center;
+  }
+
+  .list {
+    display: flex;
+    flex-flow: column;
+    align-items: center;
+    gap: var(--spacing-md);
+
+    // snackbar lifts itself 20px off the screen edge, padding and margin cancel it here
+    padding-top: 20px;
+    margin-bottom: -20px;
+    box-sizing: border-box;
+  }
+}

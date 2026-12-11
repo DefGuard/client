@@ -1,19 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
-import { getVersion } from '@tauri-apps/api/app';
+import {
+  getAppConfigQueryOptions,
+  getLatestAppVersionQueryOptions,
+} from '../rust-api/query';
+import type { NewAppVersionInfo } from '../rust-api/types';
 
-import { getLatestAppVersionQueryOptions } from '../rust-api/query';
-import { isVersionGreater } from '../utils/compareVersions';
-
-export const useUpdateAvailable = (): boolean => {
-  const { data: latest } = useQuery(getLatestAppVersionQueryOptions);
-  const { data: currentVersion } = useQuery({
-    queryKey: ['app-version'] as const,
-    queryFn: () => getVersion(),
+export const useUpdateAvailable = (): {
+  updateAvailable: boolean;
+  latest: NewAppVersionInfo | undefined;
+} => {
+  const { data: config } = useQuery(getAppConfigQueryOptions);
+  const checkForUpdates = config?.check_for_updates ?? false;
+  const { data: latest } = useQuery({
+    ...getLatestAppVersionQueryOptions,
+    enabled: checkForUpdates,
   });
 
-  return (
-    latest !== undefined &&
-    currentVersion !== undefined &&
-    isVersionGreater(latest.version, currentVersion)
-  );
+  return {
+    updateAvailable: checkForUpdates && latest?.update_available === true,
+    latest,
+  };
 };

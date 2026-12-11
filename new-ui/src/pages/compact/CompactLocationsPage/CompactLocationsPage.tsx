@@ -27,7 +27,7 @@ export const CompactLocationsPage = () => {
   const { viewSelection: selection, setViewSelection } = useAppData();
   const openLocation = useAppStore((s) => s.expandedLocation);
 
-  const routeData = useLoaderData({ from: '/compact/' });
+  const routeData = useLoaderData({ from: '/_app/compact/' });
 
   const { data: instances } = useQuery(getInstancesQueryOptions);
   const { data: tunnels } = useQuery(getTunnelsQueryOptions);

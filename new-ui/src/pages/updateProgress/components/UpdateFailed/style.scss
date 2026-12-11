@@ -1,0 +1,34 @@
+.update-failed {
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: var(--spacing-2xl);
+
+  & > .content {
+    display: flex;
+    flex-flow: column;
+    align-items: center;
+    justify-content: flex-start;
+    row-gap: var(--spacing-md);
+    max-width: 310px;
+
+    & > .text {
+      display: flex;
+      flex-flow: column;
+      align-items: center;
+      justify-content: flex-start;
+      row-gap: var(--spacing-xs);
+
+      & > .title {
+        font: var(--t-body-primary-500);
+        color: var(--fg-white-100);
+      }
+
+      & > .description {
+        font: var(--t-body-sm-400);
+        color: var(--fg-white-70);
+      }
+    }
+  }
+}

@@ -17,7 +17,9 @@ export type IconButtonProps = {
   icon: IconKindValue;
   iconRotation?: DirectionValue;
   disabled?: boolean;
-  ref?: Ref<HTMLDivElement>;
+  // accessible name, the icon alone has none
+  label?: string;
+  ref?: Ref<HTMLButtonElement>;
   className?: string;
-  onClick?: MouseEventHandler<HTMLDivElement>;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
 };

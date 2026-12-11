@@ -20,7 +20,7 @@ import type { DeviceVerificationSession } from './types';
 import { deviceVerificationErrorMessage } from './utils/deviceVerificationErrorMessage';
 import { openDeviceBlockedModal } from './utils/openDeviceBlockedModal';
 
-const routeApi = getRouteApi('/full/device-verification');
+const routeApi = getRouteApi('/_app/full/device-verification');
 
 const formatSeconds = (seconds: number) => `${seconds} sec`;
 
@@ -69,7 +69,7 @@ const DeviceVerificationContent = ({ start }: ContentProps) => {
   const handleRestart = () => {
     setRestarting(true);
     void router
-      .invalidate({ filter: (match) => match.routeId === '/full/device-verification' })
+      .invalidate({ filter: (match) => match.routeId === routeApi.id })
       .finally(() => {
         setRestarting(false);
       });

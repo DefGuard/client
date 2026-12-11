@@ -3,7 +3,7 @@
   box-sizing: border-box;
   border-radius: 8px;
   user-select: none;
-  min-height: 20px;
+  min-height: 24px;
 
   &:not(.connected) {
     padding: 0 var(--spacing-sm);

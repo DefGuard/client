@@ -30,5 +30,7 @@ export interface SnackbarConfig {
   text?: string;
   action?: SnackbarAction;
   dismissible?: boolean;
+  // stays until dismissed, but gives way to the next snackbar
+  persistent?: boolean;
   customRender?: () => ReactNode;
 }

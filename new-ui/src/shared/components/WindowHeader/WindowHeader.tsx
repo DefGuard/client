@@ -2,12 +2,22 @@ import clsx from 'clsx';
 import './style.scss';
 import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
+import { useUpdateAvailable } from '../../hooks/useUpdateAvailable';
+import { useUpdateNotification } from '../../hooks/useUpdateNotification';
 import { api } from '../../rust-api/api';
+import { TauriEvent } from '../../rust-api/types';
+import { emitInFullView } from '../../utils/emitInFullView';
 import { isPresent } from '../../utils/isPresent';
+import { WindowHeaderUpdateButton } from '../WindowHeaderUpdateButton/WindowHeaderUpdateButton';
 import { ConnectionWatcher } from './components/ConnectionWatcher/ConnectionsWatcher';
 
+// The full view navigates on this event, so it works from either window.
+const openUpdatePage = () => void emitInFullView(TauriEvent.OpenUpdatePage);
+
+type Variant = 'compact' | 'desktop';
+
 interface Props {
-  variant: 'compact' | 'desktop';
+  variant: Variant;
 }
 
 export const WindowHeader = ({ variant }: Props) => {
@@ -16,24 +26,55 @@ export const WindowHeader = ({ variant }: Props) => {
     queryKey: ['client-build-version'],
   });
 
-  const version = () => {
-    if (appVersion) {
-      return `Version ${appVersion}`;
-    }
-  };
+  const { updateAvailable } = useUpdateAvailable();
+
+  useUpdateNotification(openUpdatePage);
 
   return (
-    <div id="window-header" className={clsx(`variant-${variant}`)}>
+    <WindowHeaderView
+      variant={variant}
+      appVersion={appVersion}
+      updateAvailable={updateAvailable}
+      onUpdate={openUpdatePage}
+    />
+  );
+};
+
+interface WindowHeaderViewProps {
+  variant: Variant;
+  appVersion?: string;
+  updateAvailable: boolean;
+  onUpdate: () => void;
+}
+
+export const WindowHeaderView = ({
+  variant,
+  appVersion,
+  updateAvailable,
+  onUpdate,
+}: WindowHeaderViewProps) => {
+  return (
+    <div className={clsx('window-header', `variant-${variant}`)}>
       <LogoIcon size={variant === 'desktop' ? 33 : 48} />
       <div className="info">
         <p className="label">Defguard VPN Client</p>
-        {variant === 'compact' && <ConnectionWatcher placement="bottom-start" />}
+        {variant === 'compact' && (
+          <div className="status">
+            <ConnectionWatcher placement="bottom-start" />
+            {updateAvailable && (
+              <WindowHeaderUpdateButton testId="header-update" onClick={onUpdate} />
+            )}
+          </div>
+        )}
         {variant === 'desktop' && isPresent(appVersion) && (
-          <p className="version">{version()}</p>
+          <p className="version">{`Version ${appVersion}`}</p>
         )}
       </div>
       {variant === 'desktop' && (
         <div className="right">
+          {updateAvailable && (
+            <WindowHeaderUpdateButton testId="header-update" onClick={onUpdate} />
+          )}
           <ConnectionWatcher placement={'bottom-end'} />
         </div>
       )}

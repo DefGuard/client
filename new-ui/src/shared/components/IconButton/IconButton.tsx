@@ -10,21 +10,19 @@ export const IconButton = ({
   className,
   variant = IconButtonVariant.Big,
   disabled = false,
+  label,
   onClick,
 }: IconButtonProps) => {
   return (
-    <div
+    <button
+      type="button"
       ref={ref}
       className={clsx('icon-button', className, `variant-${variant}`, { disabled })}
-      onClick={(e) => {
-        if (!disabled) {
-          onClick?.(e);
-        }
-      }}
-      role="button"
-      aria-disabled={disabled}
+      disabled={disabled}
+      aria-label={label}
+      onClick={onClick}
     >
       <Icon icon={icon} rotationDirection={iconRotation} />
-    </div>
+    </button>
   );
 };

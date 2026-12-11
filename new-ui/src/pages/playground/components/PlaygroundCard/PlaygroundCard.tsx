@@ -1,6 +1,11 @@
 import './style.scss';
+import clsx from 'clsx';
 import type { PropsWithChildren } from 'react';
 
-export const PlaygroundCard = ({ children }: PropsWithChildren) => {
-  return <div className="playground-card">{children}</div>;
+type Props = PropsWithChildren<{
+  className?: string;
+}>;
+
+export const PlaygroundCard = ({ children, className }: Props) => {
+  return <div className={clsx('playground-card', className)}>{children}</div>;
 };

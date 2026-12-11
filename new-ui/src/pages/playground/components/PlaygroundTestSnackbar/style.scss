@@ -1,0 +1,23 @@
+.playground-test-snackbar {
+  display: flex;
+  flex-flow: column;
+  align-items: stretch;
+  gap: var(--spacing-xl);
+  width: 800px;
+  padding: 0 var(--spacing-xl);
+  box-sizing: border-box;
+
+  h3 {
+    margin: 0;
+    font: var(--t-body-sm-600);
+    text-align: center;
+  }
+
+  .triggers {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--spacing-sm);
+  }
+}

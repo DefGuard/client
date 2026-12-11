@@ -16,7 +16,7 @@ use defguard_client_core::{
     version::{check_app_version, should_show_welcome, VersionCheckResult},
 };
 use log::{Level, LevelFilter};
-use tauri::{async_runtime, AppHandle, Builder, Manager, RunEvent, WindowEvent};
+use tauri::{async_runtime, AppHandle, Builder, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_log::{Target, TargetKind};
 
@@ -36,14 +36,15 @@ use crate::{
         DB_POOL,
     },
     device_verification,
-    events::handle_deep_link,
+    events::{handle_deep_link, EventKey},
     periodic::run_periodic_tasks,
     provisioning::handle_client_initialization,
     session_state::{self, PersistedSessionState},
     tray::{configure_tray_icon, setup_tray},
+    updater::Updater,
     utils::{load_log_targets, DEFAULT_SERVICE_LOG_DIR},
     window_manager::*,
-    LOG_FILENAME, VERSION,
+    LOG_FILENAME, UPDATED_ARG, VERSION,
 };
 #[cfg(target_os = "macos")]
 use crate::{
@@ -168,7 +169,12 @@ async fn startup(app_handle: &AppHandle) {
     });
 }
 
-pub fn run_app() {
+/// Built once, shared with the update window, so the frontend is embedded a single time.
+pub(crate) fn tauri_context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+pub fn run_app(launched_after_update: bool) {
     info!("Starting Defguard client version {VERSION}");
 
     let app = Builder::default()
@@ -198,7 +204,10 @@ pub fn run_app() {
             delete_tunnel,
             get_latest_app_version,
             start_update,
-            can_install_update,
+            cancel_update,
+            get_update_state,
+            get_update_capability,
+            take_update_result,
             get_client_build_version,
             start_global_logwatcher,
             stop_global_logwatcher,
@@ -292,8 +301,12 @@ pub fn run_app() {
         // Single instance plugin should always be the first to register.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let is_deep_link = argv.iter().any(|a| a.starts_with("defguard://"));
-            // User tried to spawn second instance, mirror tray left click path.
-            if !is_deep_link {
+            if argv.iter().any(|a| a == UPDATED_ARG) {
+                app.state::<Updater>().mark_launched_after_update();
+                let _ = WindowManager::open_full_view(app);
+                let _ = app.emit_to(FULL_VIEW_WINDOW_ID, EventKey::UpdateFinished.into(), ());
+            } else if !is_deep_link {
+                // User tried to spawn second instance, mirror tray left click path.
                 show_tray_or_full_view(app);
             }
         }))
@@ -306,7 +319,7 @@ pub fn run_app() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_process::init())
-        .setup(|app| {
+        .setup(move |app| {
             // Create Help menu on macOS.
             // https://github.com/tauri-apps/tauri/issues/9371
             #[cfg(target_os = "macos")]
@@ -350,7 +363,7 @@ pub fn run_app() {
             }
 
             #[cfg(all(target_os = "macos", feature = "macos_installer"))]
-            if crate::self_update::has_pubkey(app.handle()) {
+            if crate::updater::macos::has_pubkey(app.handle()) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
@@ -482,6 +495,10 @@ pub fn run_app() {
             let state = AppState::new(config, provisioning_config)
                 .with_session_state(persisted_session.into());
             app.manage(state);
+            app.manage(Updater::new(launched_after_update));
+            // Deleting leftover client copies can be slow on a scanned temp folder.
+            #[cfg(windows)]
+            tauri::async_runtime::spawn_blocking(crate::updater::windows::clean_up);
 
             // Pre-build windows hidden so they can be shown/hidden without recreation.
             if let Err(e) = WindowManager::build_tray_window(app_handle) {
@@ -505,6 +522,9 @@ pub fn run_app() {
                 // Store the link before the full view loads, so its first route load takes it.
                 handle_deep_link(app_handle, &urls);
                 let _ = WindowManager::open_full_view(app_handle);
+            } else if launched_after_update {
+                info!("App relaunched after an update, opening full view.");
+                let _ = WindowManager::open_full_view(app_handle);
             } else if open_welcome_view {
                 info!("Opening welcome view.");
                 let _ = WindowManager::open_welcome_view(app_handle);
@@ -517,7 +537,7 @@ pub fn run_app() {
             info!("App setup completed, log level: {log_level}");
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(tauri_context())
         .expect("Failed to build Tauri application");
 
     info!("Starting Defguard client version {VERSION}");

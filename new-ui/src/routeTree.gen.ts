@@ -9,223 +9,241 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as EmptyRouteImport } from './routes/empty'
-import { Route as FullRouteImport } from './routes/full'
-import { Route as WelcomeRouteImport } from './routes/welcome'
-import { Route as CompactIndexRouteImport } from './routes/compact/index'
-import { Route as FullIndexRouteImport } from './routes/full/index'
-import { Route as FullDefaultRouteImport } from './routes/full/_default'
-import { Route as FullConfigureMfaRouteImport } from './routes/full/configure-mfa'
-import { Route as FullDeviceVerificationRouteImport } from './routes/full/device-verification'
-import { Route as FullEnrollmentRouteImport } from './routes/full/enrollment'
-import { Route as FullSessionTimeoutRouteImport } from './routes/full/session-timeout'
-import { Route as FullTunnelWizardRouteImport } from './routes/full/tunnel-wizard'
-import { Route as PlaygroundIndexRouteImport } from './routes/playground/index'
-import { Route as FullDefaultLocationDetailsRouteImport } from './routes/full/_default/location-details'
-import { Route as FullDefaultLogRouteImport } from './routes/full/_default/log'
-import { Route as FullDefaultOverviewRouteImport } from './routes/full/_default/overview'
-import { Route as FullDefaultSettingsRouteImport } from './routes/full/_default/settings'
-import { Route as FullDefaultSupportRouteImport } from './routes/full/_default/support'
-import { Route as FullDefaultUpdateRouteImport } from './routes/full/_default/update'
-import { Route as FullDefaultAddIndexRouteImport } from './routes/full/_default/add/index'
-import { Route as FullDefaultAddInstanceRouteImport } from './routes/full/_default/add/instance'
-import { Route as FullDefaultAddMfaRouteImport } from './routes/full/_default/add/mfa'
-import { Route as FullDefaultAddTunnelRouteImport } from './routes/full/_default/add/tunnel'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as UpdateProgressRouteImport } from './routes/update-progress'
+import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppEmptyRouteImport } from './routes/_app/empty'
+import { Route as AppFullRouteImport } from './routes/_app/full'
+import { Route as AppWelcomeRouteImport } from './routes/_app/welcome'
+import { Route as AppCompactIndexRouteImport } from './routes/_app/compact/index'
+import { Route as AppFullIndexRouteImport } from './routes/_app/full/index'
+import { Route as AppFullDefaultRouteImport } from './routes/_app/full/_default'
+import { Route as AppFullConfigureMfaRouteImport } from './routes/_app/full/configure-mfa'
+import { Route as AppFullDeviceVerificationRouteImport } from './routes/_app/full/device-verification'
+import { Route as AppFullEnrollmentRouteImport } from './routes/_app/full/enrollment'
+import { Route as AppFullSessionTimeoutRouteImport } from './routes/_app/full/session-timeout'
+import { Route as AppFullTunnelWizardRouteImport } from './routes/_app/full/tunnel-wizard'
+import { Route as AppPlaygroundIndexRouteImport } from './routes/_app/playground/index'
+import { Route as AppFullDefaultLocationDetailsRouteImport } from './routes/_app/full/_default/location-details'
+import { Route as AppFullDefaultLogRouteImport } from './routes/_app/full/_default/log'
+import { Route as AppFullDefaultOverviewRouteImport } from './routes/_app/full/_default/overview'
+import { Route as AppFullDefaultSettingsRouteImport } from './routes/_app/full/_default/settings'
+import { Route as AppFullDefaultSupportRouteImport } from './routes/_app/full/_default/support'
+import { Route as AppFullDefaultUpdateRouteImport } from './routes/_app/full/_default/update'
+import { Route as AppFullDefaultAddIndexRouteImport } from './routes/_app/full/_default/add/index'
+import { Route as AppFullDefaultAddInstanceRouteImport } from './routes/_app/full/_default/add/instance'
+import { Route as AppFullDefaultAddMfaRouteImport } from './routes/_app/full/_default/add/mfa'
+import { Route as AppFullDefaultAddTunnelRouteImport } from './routes/_app/full/_default/add/tunnel'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const EmptyRoute = EmptyRouteImport.update({
+const UpdateProgressRoute = UpdateProgressRouteImport.update({
+  id: '/update-progress',
+  path: '/update-progress',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppIndexRoute = AppIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppEmptyRoute = AppEmptyRouteImport.update({
   id: '/empty',
   path: '/empty',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const FullRoute = FullRouteImport.update({
+const AppFullRoute = AppFullRouteImport.update({
   id: '/full',
   path: '/full',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const WelcomeRoute = WelcomeRouteImport.update({
+const AppWelcomeRoute = AppWelcomeRouteImport.update({
   id: '/welcome',
   path: '/welcome',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const CompactIndexRoute = CompactIndexRouteImport.update({
+const AppCompactIndexRoute = AppCompactIndexRouteImport.update({
   id: '/compact/',
   path: '/compact/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const FullIndexRoute = FullIndexRouteImport.update({
+const AppFullIndexRoute = AppFullIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const FullDefaultRoute = FullDefaultRouteImport.update({
+const AppFullDefaultRoute = AppFullDefaultRouteImport.update({
   id: '/_default',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const FullConfigureMfaRoute = FullConfigureMfaRouteImport.update({
+const AppFullConfigureMfaRoute = AppFullConfigureMfaRouteImport.update({
   id: '/configure-mfa',
   path: '/configure-mfa',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const FullDeviceVerificationRoute = FullDeviceVerificationRouteImport.update({
-  id: '/device-verification',
-  path: '/device-verification',
-  getParentRoute: () => FullRoute,
-} as any)
-const FullEnrollmentRoute = FullEnrollmentRouteImport.update({
+const AppFullDeviceVerificationRoute =
+  AppFullDeviceVerificationRouteImport.update({
+    id: '/device-verification',
+    path: '/device-verification',
+    getParentRoute: () => AppFullRoute,
+  } as any)
+const AppFullEnrollmentRoute = AppFullEnrollmentRouteImport.update({
   id: '/enrollment',
   path: '/enrollment',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const FullSessionTimeoutRoute = FullSessionTimeoutRouteImport.update({
+const AppFullSessionTimeoutRoute = AppFullSessionTimeoutRouteImport.update({
   id: '/session-timeout',
   path: '/session-timeout',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const FullTunnelWizardRoute = FullTunnelWizardRouteImport.update({
+const AppFullTunnelWizardRoute = AppFullTunnelWizardRouteImport.update({
   id: '/tunnel-wizard',
   path: '/tunnel-wizard',
-  getParentRoute: () => FullRoute,
+  getParentRoute: () => AppFullRoute,
 } as any)
-const PlaygroundIndexRoute = PlaygroundIndexRouteImport.update({
+const AppPlaygroundIndexRoute = AppPlaygroundIndexRouteImport.update({
   id: '/playground/',
   path: '/playground/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const FullDefaultLocationDetailsRoute =
-  FullDefaultLocationDetailsRouteImport.update({
+const AppFullDefaultLocationDetailsRoute =
+  AppFullDefaultLocationDetailsRouteImport.update({
     id: '/location-details',
     path: '/location-details',
-    getParentRoute: () => FullDefaultRoute,
+    getParentRoute: () => AppFullDefaultRoute,
   } as any)
-const FullDefaultLogRoute = FullDefaultLogRouteImport.update({
+const AppFullDefaultLogRoute = AppFullDefaultLogRouteImport.update({
   id: '/log',
   path: '/log',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultOverviewRoute = FullDefaultOverviewRouteImport.update({
+const AppFullDefaultOverviewRoute = AppFullDefaultOverviewRouteImport.update({
   id: '/overview',
   path: '/overview',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultSettingsRoute = FullDefaultSettingsRouteImport.update({
+const AppFullDefaultSettingsRoute = AppFullDefaultSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultSupportRoute = FullDefaultSupportRouteImport.update({
+const AppFullDefaultSupportRoute = AppFullDefaultSupportRouteImport.update({
   id: '/support',
   path: '/support',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultUpdateRoute = FullDefaultUpdateRouteImport.update({
+const AppFullDefaultUpdateRoute = AppFullDefaultUpdateRouteImport.update({
   id: '/update',
   path: '/update',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultAddIndexRoute = FullDefaultAddIndexRouteImport.update({
+const AppFullDefaultAddIndexRoute = AppFullDefaultAddIndexRouteImport.update({
   id: '/add/',
   path: '/add/',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultAddInstanceRoute = FullDefaultAddInstanceRouteImport.update({
-  id: '/add/instance',
-  path: '/add/instance',
-  getParentRoute: () => FullDefaultRoute,
-} as any)
-const FullDefaultAddMfaRoute = FullDefaultAddMfaRouteImport.update({
+const AppFullDefaultAddInstanceRoute =
+  AppFullDefaultAddInstanceRouteImport.update({
+    id: '/add/instance',
+    path: '/add/instance',
+    getParentRoute: () => AppFullDefaultRoute,
+  } as any)
+const AppFullDefaultAddMfaRoute = AppFullDefaultAddMfaRouteImport.update({
   id: '/add/mfa',
   path: '/add/mfa',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
-const FullDefaultAddTunnelRoute = FullDefaultAddTunnelRouteImport.update({
+const AppFullDefaultAddTunnelRoute = AppFullDefaultAddTunnelRouteImport.update({
   id: '/add/tunnel',
   path: '/add/tunnel',
-  getParentRoute: () => FullDefaultRoute,
+  getParentRoute: () => AppFullDefaultRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
-  '/empty': typeof EmptyRoute
-  '/full': typeof FullRouteWithChildren
-  '/welcome': typeof WelcomeRoute
-  '/full/configure-mfa': typeof FullConfigureMfaRoute
-  '/full/device-verification': typeof FullDeviceVerificationRoute
-  '/full/enrollment': typeof FullEnrollmentRoute
-  '/full/session-timeout': typeof FullSessionTimeoutRoute
-  '/full/tunnel-wizard': typeof FullTunnelWizardRoute
-  '/compact/': typeof CompactIndexRoute
-  '/full/': typeof FullIndexRoute
-  '/playground/': typeof PlaygroundIndexRoute
-  '/full/location-details': typeof FullDefaultLocationDetailsRoute
-  '/full/log': typeof FullDefaultLogRoute
-  '/full/overview': typeof FullDefaultOverviewRoute
-  '/full/settings': typeof FullDefaultSettingsRoute
-  '/full/support': typeof FullDefaultSupportRoute
-  '/full/update': typeof FullDefaultUpdateRoute
-  '/full/add/instance': typeof FullDefaultAddInstanceRoute
-  '/full/add/mfa': typeof FullDefaultAddMfaRoute
-  '/full/add/tunnel': typeof FullDefaultAddTunnelRoute
-  '/full/add/': typeof FullDefaultAddIndexRoute
+  '/': typeof AppIndexRoute
+  '/update-progress': typeof UpdateProgressRoute
+  '/empty': typeof AppEmptyRoute
+  '/full': typeof AppFullRouteWithChildren
+  '/welcome': typeof AppWelcomeRoute
+  '/full/configure-mfa': typeof AppFullConfigureMfaRoute
+  '/full/device-verification': typeof AppFullDeviceVerificationRoute
+  '/full/enrollment': typeof AppFullEnrollmentRoute
+  '/full/session-timeout': typeof AppFullSessionTimeoutRoute
+  '/full/tunnel-wizard': typeof AppFullTunnelWizardRoute
+  '/compact/': typeof AppCompactIndexRoute
+  '/full/': typeof AppFullIndexRoute
+  '/playground/': typeof AppPlaygroundIndexRoute
+  '/full/location-details': typeof AppFullDefaultLocationDetailsRoute
+  '/full/log': typeof AppFullDefaultLogRoute
+  '/full/overview': typeof AppFullDefaultOverviewRoute
+  '/full/settings': typeof AppFullDefaultSettingsRoute
+  '/full/support': typeof AppFullDefaultSupportRoute
+  '/full/update': typeof AppFullDefaultUpdateRoute
+  '/full/add/instance': typeof AppFullDefaultAddInstanceRoute
+  '/full/add/mfa': typeof AppFullDefaultAddMfaRoute
+  '/full/add/tunnel': typeof AppFullDefaultAddTunnelRoute
+  '/full/add/': typeof AppFullDefaultAddIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
-  '/empty': typeof EmptyRoute
-  '/welcome': typeof WelcomeRoute
-  '/full': typeof FullIndexRoute
-  '/full/configure-mfa': typeof FullConfigureMfaRoute
-  '/full/device-verification': typeof FullDeviceVerificationRoute
-  '/full/enrollment': typeof FullEnrollmentRoute
-  '/full/session-timeout': typeof FullSessionTimeoutRoute
-  '/full/tunnel-wizard': typeof FullTunnelWizardRoute
-  '/compact': typeof CompactIndexRoute
-  '/playground': typeof PlaygroundIndexRoute
-  '/full/location-details': typeof FullDefaultLocationDetailsRoute
-  '/full/log': typeof FullDefaultLogRoute
-  '/full/overview': typeof FullDefaultOverviewRoute
-  '/full/settings': typeof FullDefaultSettingsRoute
-  '/full/support': typeof FullDefaultSupportRoute
-  '/full/update': typeof FullDefaultUpdateRoute
-  '/full/add/instance': typeof FullDefaultAddInstanceRoute
-  '/full/add/mfa': typeof FullDefaultAddMfaRoute
-  '/full/add/tunnel': typeof FullDefaultAddTunnelRoute
-  '/full/add': typeof FullDefaultAddIndexRoute
+  '/update-progress': typeof UpdateProgressRoute
+  '/empty': typeof AppEmptyRoute
+  '/welcome': typeof AppWelcomeRoute
+  '/': typeof AppIndexRoute
+  '/full': typeof AppFullIndexRoute
+  '/full/configure-mfa': typeof AppFullConfigureMfaRoute
+  '/full/device-verification': typeof AppFullDeviceVerificationRoute
+  '/full/enrollment': typeof AppFullEnrollmentRoute
+  '/full/session-timeout': typeof AppFullSessionTimeoutRoute
+  '/full/tunnel-wizard': typeof AppFullTunnelWizardRoute
+  '/compact': typeof AppCompactIndexRoute
+  '/playground': typeof AppPlaygroundIndexRoute
+  '/full/location-details': typeof AppFullDefaultLocationDetailsRoute
+  '/full/log': typeof AppFullDefaultLogRoute
+  '/full/overview': typeof AppFullDefaultOverviewRoute
+  '/full/settings': typeof AppFullDefaultSettingsRoute
+  '/full/support': typeof AppFullDefaultSupportRoute
+  '/full/update': typeof AppFullDefaultUpdateRoute
+  '/full/add/instance': typeof AppFullDefaultAddInstanceRoute
+  '/full/add/mfa': typeof AppFullDefaultAddMfaRoute
+  '/full/add/tunnel': typeof AppFullDefaultAddTunnelRoute
+  '/full/add': typeof AppFullDefaultAddIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
-  '/empty': typeof EmptyRoute
-  '/full': typeof FullRouteWithChildren
-  '/welcome': typeof WelcomeRoute
-  '/full/_default': typeof FullDefaultRouteWithChildren
-  '/full/configure-mfa': typeof FullConfigureMfaRoute
-  '/full/device-verification': typeof FullDeviceVerificationRoute
-  '/full/enrollment': typeof FullEnrollmentRoute
-  '/full/session-timeout': typeof FullSessionTimeoutRoute
-  '/full/tunnel-wizard': typeof FullTunnelWizardRoute
-  '/compact/': typeof CompactIndexRoute
-  '/full/': typeof FullIndexRoute
-  '/playground/': typeof PlaygroundIndexRoute
-  '/full/_default/location-details': typeof FullDefaultLocationDetailsRoute
-  '/full/_default/log': typeof FullDefaultLogRoute
-  '/full/_default/overview': typeof FullDefaultOverviewRoute
-  '/full/_default/settings': typeof FullDefaultSettingsRoute
-  '/full/_default/support': typeof FullDefaultSupportRoute
-  '/full/_default/update': typeof FullDefaultUpdateRoute
-  '/full/_default/add/instance': typeof FullDefaultAddInstanceRoute
-  '/full/_default/add/mfa': typeof FullDefaultAddMfaRoute
-  '/full/_default/add/tunnel': typeof FullDefaultAddTunnelRoute
-  '/full/_default/add/': typeof FullDefaultAddIndexRoute
+  '/_app': typeof AppRouteWithChildren
+  '/update-progress': typeof UpdateProgressRoute
+  '/_app/empty': typeof AppEmptyRoute
+  '/_app/full': typeof AppFullRouteWithChildren
+  '/_app/welcome': typeof AppWelcomeRoute
+  '/_app/': typeof AppIndexRoute
+  '/_app/full/_default': typeof AppFullDefaultRouteWithChildren
+  '/_app/full/configure-mfa': typeof AppFullConfigureMfaRoute
+  '/_app/full/device-verification': typeof AppFullDeviceVerificationRoute
+  '/_app/full/enrollment': typeof AppFullEnrollmentRoute
+  '/_app/full/session-timeout': typeof AppFullSessionTimeoutRoute
+  '/_app/full/tunnel-wizard': typeof AppFullTunnelWizardRoute
+  '/_app/compact/': typeof AppCompactIndexRoute
+  '/_app/full/': typeof AppFullIndexRoute
+  '/_app/playground/': typeof AppPlaygroundIndexRoute
+  '/_app/full/_default/location-details': typeof AppFullDefaultLocationDetailsRoute
+  '/_app/full/_default/log': typeof AppFullDefaultLogRoute
+  '/_app/full/_default/overview': typeof AppFullDefaultOverviewRoute
+  '/_app/full/_default/settings': typeof AppFullDefaultSettingsRoute
+  '/_app/full/_default/support': typeof AppFullDefaultSupportRoute
+  '/_app/full/_default/update': typeof AppFullDefaultUpdateRoute
+  '/_app/full/_default/add/instance': typeof AppFullDefaultAddInstanceRoute
+  '/_app/full/_default/add/mfa': typeof AppFullDefaultAddMfaRoute
+  '/_app/full/_default/add/tunnel': typeof AppFullDefaultAddTunnelRoute
+  '/_app/full/_default/add/': typeof AppFullDefaultAddIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/update-progress'
     | '/empty'
     | '/full'
     | '/welcome'
@@ -249,9 +267,10 @@ export interface FileRouteTypes {
     | '/full/add/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
+    | '/update-progress'
     | '/empty'
     | '/welcome'
+    | '/'
     | '/full'
     | '/full/configure-mfa'
     | '/full/device-verification'
@@ -272,265 +291,294 @@ export interface FileRouteTypes {
     | '/full/add'
   id:
     | '__root__'
-    | '/'
-    | '/empty'
-    | '/full'
-    | '/welcome'
-    | '/full/_default'
-    | '/full/configure-mfa'
-    | '/full/device-verification'
-    | '/full/enrollment'
-    | '/full/session-timeout'
-    | '/full/tunnel-wizard'
-    | '/compact/'
-    | '/full/'
-    | '/playground/'
-    | '/full/_default/location-details'
-    | '/full/_default/log'
-    | '/full/_default/overview'
-    | '/full/_default/settings'
-    | '/full/_default/support'
-    | '/full/_default/update'
-    | '/full/_default/add/instance'
-    | '/full/_default/add/mfa'
-    | '/full/_default/add/tunnel'
-    | '/full/_default/add/'
+    | '/_app'
+    | '/update-progress'
+    | '/_app/empty'
+    | '/_app/full'
+    | '/_app/welcome'
+    | '/_app/'
+    | '/_app/full/_default'
+    | '/_app/full/configure-mfa'
+    | '/_app/full/device-verification'
+    | '/_app/full/enrollment'
+    | '/_app/full/session-timeout'
+    | '/_app/full/tunnel-wizard'
+    | '/_app/compact/'
+    | '/_app/full/'
+    | '/_app/playground/'
+    | '/_app/full/_default/location-details'
+    | '/_app/full/_default/log'
+    | '/_app/full/_default/overview'
+    | '/_app/full/_default/settings'
+    | '/_app/full/_default/support'
+    | '/_app/full/_default/update'
+    | '/_app/full/_default/add/instance'
+    | '/_app/full/_default/add/mfa'
+    | '/_app/full/_default/add/tunnel'
+    | '/_app/full/_default/add/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
-  EmptyRoute: typeof EmptyRoute
-  FullRoute: typeof FullRouteWithChildren
-  WelcomeRoute: typeof WelcomeRoute
-  CompactIndexRoute: typeof CompactIndexRoute
-  PlaygroundIndexRoute: typeof PlaygroundIndexRoute
+  AppRoute: typeof AppRouteWithChildren
+  UpdateProgressRoute: typeof UpdateProgressRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
+    '/_app': {
+      id: '/_app'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/update-progress': {
+      id: '/update-progress'
+      path: '/update-progress'
+      fullPath: '/update-progress'
+      preLoaderRoute: typeof UpdateProgressRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/': {
+      id: '/_app/'
       path: '/'
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/empty': {
-      id: '/empty'
+    '/_app/empty': {
+      id: '/_app/empty'
       path: '/empty'
       fullPath: '/empty'
-      preLoaderRoute: typeof EmptyRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppEmptyRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/full': {
-      id: '/full'
+    '/_app/full': {
+      id: '/_app/full'
       path: '/full'
       fullPath: '/full'
-      preLoaderRoute: typeof FullRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppFullRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/welcome': {
-      id: '/welcome'
+    '/_app/welcome': {
+      id: '/_app/welcome'
       path: '/welcome'
       fullPath: '/welcome'
-      preLoaderRoute: typeof WelcomeRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppWelcomeRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/compact/': {
-      id: '/compact/'
+    '/_app/compact/': {
+      id: '/_app/compact/'
       path: '/compact'
       fullPath: '/compact/'
-      preLoaderRoute: typeof CompactIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppCompactIndexRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/full/': {
-      id: '/full/'
+    '/_app/full/': {
+      id: '/_app/full/'
       path: '/'
       fullPath: '/full/'
-      preLoaderRoute: typeof FullIndexRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullIndexRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/_default': {
-      id: '/full/_default'
+    '/_app/full/_default': {
+      id: '/_app/full/_default'
       path: ''
       fullPath: '/full'
-      preLoaderRoute: typeof FullDefaultRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullDefaultRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/configure-mfa': {
-      id: '/full/configure-mfa'
+    '/_app/full/configure-mfa': {
+      id: '/_app/full/configure-mfa'
       path: '/configure-mfa'
       fullPath: '/full/configure-mfa'
-      preLoaderRoute: typeof FullConfigureMfaRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullConfigureMfaRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/device-verification': {
-      id: '/full/device-verification'
+    '/_app/full/device-verification': {
+      id: '/_app/full/device-verification'
       path: '/device-verification'
       fullPath: '/full/device-verification'
-      preLoaderRoute: typeof FullDeviceVerificationRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullDeviceVerificationRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/enrollment': {
-      id: '/full/enrollment'
+    '/_app/full/enrollment': {
+      id: '/_app/full/enrollment'
       path: '/enrollment'
       fullPath: '/full/enrollment'
-      preLoaderRoute: typeof FullEnrollmentRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullEnrollmentRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/session-timeout': {
-      id: '/full/session-timeout'
+    '/_app/full/session-timeout': {
+      id: '/_app/full/session-timeout'
       path: '/session-timeout'
       fullPath: '/full/session-timeout'
-      preLoaderRoute: typeof FullSessionTimeoutRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullSessionTimeoutRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/full/tunnel-wizard': {
-      id: '/full/tunnel-wizard'
+    '/_app/full/tunnel-wizard': {
+      id: '/_app/full/tunnel-wizard'
       path: '/tunnel-wizard'
       fullPath: '/full/tunnel-wizard'
-      preLoaderRoute: typeof FullTunnelWizardRouteImport
-      parentRoute: typeof FullRoute
+      preLoaderRoute: typeof AppFullTunnelWizardRouteImport
+      parentRoute: typeof AppFullRoute
     }
-    '/playground/': {
-      id: '/playground/'
+    '/_app/playground/': {
+      id: '/_app/playground/'
       path: '/playground'
       fullPath: '/playground/'
-      preLoaderRoute: typeof PlaygroundIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppPlaygroundIndexRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/full/_default/location-details': {
-      id: '/full/_default/location-details'
+    '/_app/full/_default/location-details': {
+      id: '/_app/full/_default/location-details'
       path: '/location-details'
       fullPath: '/full/location-details'
-      preLoaderRoute: typeof FullDefaultLocationDetailsRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultLocationDetailsRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/log': {
-      id: '/full/_default/log'
+    '/_app/full/_default/log': {
+      id: '/_app/full/_default/log'
       path: '/log'
       fullPath: '/full/log'
-      preLoaderRoute: typeof FullDefaultLogRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultLogRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/overview': {
-      id: '/full/_default/overview'
+    '/_app/full/_default/overview': {
+      id: '/_app/full/_default/overview'
       path: '/overview'
       fullPath: '/full/overview'
-      preLoaderRoute: typeof FullDefaultOverviewRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultOverviewRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/settings': {
-      id: '/full/_default/settings'
+    '/_app/full/_default/settings': {
+      id: '/_app/full/_default/settings'
       path: '/settings'
       fullPath: '/full/settings'
-      preLoaderRoute: typeof FullDefaultSettingsRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultSettingsRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/support': {
-      id: '/full/_default/support'
+    '/_app/full/_default/support': {
+      id: '/_app/full/_default/support'
       path: '/support'
       fullPath: '/full/support'
-      preLoaderRoute: typeof FullDefaultSupportRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultSupportRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/update': {
-      id: '/full/_default/update'
+    '/_app/full/_default/update': {
+      id: '/_app/full/_default/update'
       path: '/update'
       fullPath: '/full/update'
-      preLoaderRoute: typeof FullDefaultUpdateRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultUpdateRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/add/': {
-      id: '/full/_default/add/'
+    '/_app/full/_default/add/': {
+      id: '/_app/full/_default/add/'
       path: '/add'
       fullPath: '/full/add/'
-      preLoaderRoute: typeof FullDefaultAddIndexRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultAddIndexRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/add/instance': {
-      id: '/full/_default/add/instance'
+    '/_app/full/_default/add/instance': {
+      id: '/_app/full/_default/add/instance'
       path: '/add/instance'
       fullPath: '/full/add/instance'
-      preLoaderRoute: typeof FullDefaultAddInstanceRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultAddInstanceRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/add/mfa': {
-      id: '/full/_default/add/mfa'
+    '/_app/full/_default/add/mfa': {
+      id: '/_app/full/_default/add/mfa'
       path: '/add/mfa'
       fullPath: '/full/add/mfa'
-      preLoaderRoute: typeof FullDefaultAddMfaRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultAddMfaRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
-    '/full/_default/add/tunnel': {
-      id: '/full/_default/add/tunnel'
+    '/_app/full/_default/add/tunnel': {
+      id: '/_app/full/_default/add/tunnel'
       path: '/add/tunnel'
       fullPath: '/full/add/tunnel'
-      preLoaderRoute: typeof FullDefaultAddTunnelRouteImport
-      parentRoute: typeof FullDefaultRoute
+      preLoaderRoute: typeof AppFullDefaultAddTunnelRouteImport
+      parentRoute: typeof AppFullDefaultRoute
     }
   }
 }
 
-interface FullDefaultRouteChildren {
-  FullDefaultLocationDetailsRoute: typeof FullDefaultLocationDetailsRoute
-  FullDefaultLogRoute: typeof FullDefaultLogRoute
-  FullDefaultOverviewRoute: typeof FullDefaultOverviewRoute
-  FullDefaultSettingsRoute: typeof FullDefaultSettingsRoute
-  FullDefaultSupportRoute: typeof FullDefaultSupportRoute
-  FullDefaultUpdateRoute: typeof FullDefaultUpdateRoute
-  FullDefaultAddInstanceRoute: typeof FullDefaultAddInstanceRoute
-  FullDefaultAddMfaRoute: typeof FullDefaultAddMfaRoute
-  FullDefaultAddTunnelRoute: typeof FullDefaultAddTunnelRoute
-  FullDefaultAddIndexRoute: typeof FullDefaultAddIndexRoute
+interface AppFullDefaultRouteChildren {
+  AppFullDefaultLocationDetailsRoute: typeof AppFullDefaultLocationDetailsRoute
+  AppFullDefaultLogRoute: typeof AppFullDefaultLogRoute
+  AppFullDefaultOverviewRoute: typeof AppFullDefaultOverviewRoute
+  AppFullDefaultSettingsRoute: typeof AppFullDefaultSettingsRoute
+  AppFullDefaultSupportRoute: typeof AppFullDefaultSupportRoute
+  AppFullDefaultUpdateRoute: typeof AppFullDefaultUpdateRoute
+  AppFullDefaultAddInstanceRoute: typeof AppFullDefaultAddInstanceRoute
+  AppFullDefaultAddMfaRoute: typeof AppFullDefaultAddMfaRoute
+  AppFullDefaultAddTunnelRoute: typeof AppFullDefaultAddTunnelRoute
+  AppFullDefaultAddIndexRoute: typeof AppFullDefaultAddIndexRoute
 }
 
-const FullDefaultRouteChildren: FullDefaultRouteChildren = {
-  FullDefaultLocationDetailsRoute: FullDefaultLocationDetailsRoute,
-  FullDefaultLogRoute: FullDefaultLogRoute,
-  FullDefaultOverviewRoute: FullDefaultOverviewRoute,
-  FullDefaultSettingsRoute: FullDefaultSettingsRoute,
-  FullDefaultSupportRoute: FullDefaultSupportRoute,
-  FullDefaultUpdateRoute: FullDefaultUpdateRoute,
-  FullDefaultAddInstanceRoute: FullDefaultAddInstanceRoute,
-  FullDefaultAddMfaRoute: FullDefaultAddMfaRoute,
-  FullDefaultAddTunnelRoute: FullDefaultAddTunnelRoute,
-  FullDefaultAddIndexRoute: FullDefaultAddIndexRoute,
+const AppFullDefaultRouteChildren: AppFullDefaultRouteChildren = {
+  AppFullDefaultLocationDetailsRoute: AppFullDefaultLocationDetailsRoute,
+  AppFullDefaultLogRoute: AppFullDefaultLogRoute,
+  AppFullDefaultOverviewRoute: AppFullDefaultOverviewRoute,
+  AppFullDefaultSettingsRoute: AppFullDefaultSettingsRoute,
+  AppFullDefaultSupportRoute: AppFullDefaultSupportRoute,
+  AppFullDefaultUpdateRoute: AppFullDefaultUpdateRoute,
+  AppFullDefaultAddInstanceRoute: AppFullDefaultAddInstanceRoute,
+  AppFullDefaultAddMfaRoute: AppFullDefaultAddMfaRoute,
+  AppFullDefaultAddTunnelRoute: AppFullDefaultAddTunnelRoute,
+  AppFullDefaultAddIndexRoute: AppFullDefaultAddIndexRoute,
 }
 
-const FullDefaultRouteWithChildren = FullDefaultRoute._addFileChildren(
-  FullDefaultRouteChildren,
+const AppFullDefaultRouteWithChildren = AppFullDefaultRoute._addFileChildren(
+  AppFullDefaultRouteChildren,
 )
 
-interface FullRouteChildren {
-  FullDefaultRoute: typeof FullDefaultRouteWithChildren
-  FullConfigureMfaRoute: typeof FullConfigureMfaRoute
-  FullDeviceVerificationRoute: typeof FullDeviceVerificationRoute
-  FullEnrollmentRoute: typeof FullEnrollmentRoute
-  FullSessionTimeoutRoute: typeof FullSessionTimeoutRoute
-  FullTunnelWizardRoute: typeof FullTunnelWizardRoute
-  FullIndexRoute: typeof FullIndexRoute
+interface AppFullRouteChildren {
+  AppFullDefaultRoute: typeof AppFullDefaultRouteWithChildren
+  AppFullConfigureMfaRoute: typeof AppFullConfigureMfaRoute
+  AppFullDeviceVerificationRoute: typeof AppFullDeviceVerificationRoute
+  AppFullEnrollmentRoute: typeof AppFullEnrollmentRoute
+  AppFullSessionTimeoutRoute: typeof AppFullSessionTimeoutRoute
+  AppFullTunnelWizardRoute: typeof AppFullTunnelWizardRoute
+  AppFullIndexRoute: typeof AppFullIndexRoute
 }
 
-const FullRouteChildren: FullRouteChildren = {
-  FullDefaultRoute: FullDefaultRouteWithChildren,
-  FullConfigureMfaRoute: FullConfigureMfaRoute,
-  FullDeviceVerificationRoute: FullDeviceVerificationRoute,
-  FullEnrollmentRoute: FullEnrollmentRoute,
-  FullSessionTimeoutRoute: FullSessionTimeoutRoute,
-  FullTunnelWizardRoute: FullTunnelWizardRoute,
-  FullIndexRoute: FullIndexRoute,
+const AppFullRouteChildren: AppFullRouteChildren = {
+  AppFullDefaultRoute: AppFullDefaultRouteWithChildren,
+  AppFullConfigureMfaRoute: AppFullConfigureMfaRoute,
+  AppFullDeviceVerificationRoute: AppFullDeviceVerificationRoute,
+  AppFullEnrollmentRoute: AppFullEnrollmentRoute,
+  AppFullSessionTimeoutRoute: AppFullSessionTimeoutRoute,
+  AppFullTunnelWizardRoute: AppFullTunnelWizardRoute,
+  AppFullIndexRoute: AppFullIndexRoute,
 }
 
-const FullRouteWithChildren = FullRoute._addFileChildren(FullRouteChildren)
+const AppFullRouteWithChildren =
+  AppFullRoute._addFileChildren(AppFullRouteChildren)
+
+interface AppRouteChildren {
+  AppEmptyRoute: typeof AppEmptyRoute
+  AppFullRoute: typeof AppFullRouteWithChildren
+  AppWelcomeRoute: typeof AppWelcomeRoute
+  AppIndexRoute: typeof AppIndexRoute
+  AppCompactIndexRoute: typeof AppCompactIndexRoute
+  AppPlaygroundIndexRoute: typeof AppPlaygroundIndexRoute
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppEmptyRoute: AppEmptyRoute,
+  AppFullRoute: AppFullRouteWithChildren,
+  AppWelcomeRoute: AppWelcomeRoute,
+  AppIndexRoute: AppIndexRoute,
+  AppCompactIndexRoute: AppCompactIndexRoute,
+  AppPlaygroundIndexRoute: AppPlaygroundIndexRoute,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
-  EmptyRoute: EmptyRoute,
-  FullRoute: FullRouteWithChildren,
-  WelcomeRoute: WelcomeRoute,
-  CompactIndexRoute: CompactIndexRoute,
-  PlaygroundIndexRoute: PlaygroundIndexRoute,
+  AppRoute: AppRouteWithChildren,
+  UpdateProgressRoute: UpdateProgressRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -17,7 +17,7 @@ const fallback = '–';
 
 export const LocationDetailsPage = () => {
   const { locationId, locationName, connectionType } = useSearch({
-    from: '/full/_default/location-details',
+    from: '/_app/full/_default/location-details',
   });
   const navigate = useNavigate();
 

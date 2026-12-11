@@ -1,3 +1,5 @@
+pub mod release;
+
 use std::{
     env,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
@@ -18,6 +20,15 @@ pub const RELEASES_DOWNLOAD_URL: &str = "https://github.com/DefGuard/client/rele
 
 /// Folder under ProgramData where the Windows service keeps its data.
 pub const PROGRAM_DATA_DIR: &str = "Defguard";
+
+/// Passed to the client when the service relaunches it after an update.
+pub const UPDATED_ARG: &str = "--updated";
+
+/// Starts the client as the standalone "update in progress" window.
+pub const UPDATE_WINDOW_ARG: &str = "--update-window";
+
+/// Prefix of the update window's temporary copy, so the service can spot it running.
+pub const UPDATE_WINDOW_EXE_PREFIX: &str = "defguard-update-window-";
 
 /// Build a `--version` output string for a given binary name.
 ///
@@ -132,41 +143,9 @@ pub fn get_interface_name(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Plain release versions only, since the result goes into URLs and file names.
-pub fn parse_release_version(value: &str) -> Result<semver::Version, String> {
-    let version =
-        semver::Version::parse(value).map_err(|err| format!("invalid version {value}: {err}"))?;
-    if !version.pre.is_empty() || !version.build.is_empty() {
-        return Err(format!("refusing to install pre-release version {version}"));
-    }
-    Ok(version)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn accepts_plain_release_versions() {
-        assert_eq!(
-            parse_release_version("2.4.0").unwrap(),
-            semver::Version::new(2, 4, 0)
-        );
-    }
-
-    #[test]
-    fn rejects_versions_unsafe_for_urls_and_paths() {
-        for value in [
-            "2.4.0-rc1",
-            "2.4.0+build",
-            "2.4.0/../../x",
-            "v2.4.0",
-            "",
-            "2.4",
-        ] {
-            assert!(parse_release_version(value).is_err(), "accepted {value:?}");
-        }
-    }
 
     #[test]
     fn tcp_port() {

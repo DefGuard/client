@@ -5,7 +5,7 @@
   --close: var(--fg-faded);
 
   display: flex;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background-color: var(--bg);
   user-select: none;
   box-sizing: border-box;
@@ -35,7 +35,7 @@
     --bg: var(--bg-success);
     --color: var(--fg-faded);
     --icon: var(--fg-faded);
-    --close: var(--fg-action);
+    --close: var(--fg-faded);
 
     .loader-spinner {
       --spinner-track: var(--c-white-30);
@@ -47,7 +47,7 @@
     --bg: var(--bg-critical);
     --color: var(--fg-white-100);
     --icon: var(--fg-white-100);
-    --close: var(--fg-action);
+    --close: var(--fg-white-100);
 
     .loader-spinner {
       --spinner-track: var(--c-white-30);
@@ -60,7 +60,7 @@
     flex-flow: row nowrap;
     align-items: center;
     justify-content: flex-start;
-    column-gap: var(--spacing-md);
+    column-gap: var(--spacing-sm);
     width: 100%;
 
     .snackbar-icon {
@@ -84,18 +84,22 @@
       border: 0;
       border-radius: 0;
       padding: 0;
-      margin: 0;
+      margin: 0 0 0 var(--spacing-md);
       cursor: pointer;
 
       span {
         text-decoration: underline;
-        text-decoration-color: var(--fg-action);
+        text-decoration-color: var(--color);
         font: var(--t-body-xs-600);
       }
     }
 
-    .interaction-box .icon {
-      --icon-color: var(--close);
+    .interaction-box {
+      margin-left: var(--spacing-xs);
+
+      .icon {
+        --icon-color: var(--close);
+      }
     }
   }
 }

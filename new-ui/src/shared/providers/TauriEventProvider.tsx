@@ -17,18 +17,25 @@ import { openSystemExtensionModal } from '../components/LocationCard/api/systemE
 import { WindowId } from '../consts';
 import { useAppData } from '../providers/AppDataContext';
 import { api } from '../rust-api/api';
-import { getInstancesQueryOptions } from '../rust-api/query';
+import {
+  getInstancesQueryOptions,
+  getLatestAppVersionQueryOptions,
+  getUpdateStateQueryOptions,
+} from '../rust-api/query';
 import {
   type ConfigureFactorsPayload,
   ConnectionType,
   type DeadConnectionDroppedPayload,
   type DeadConnectionReconnectedPayload,
   type LocationInfo,
+  type NewAppVersionInfo,
   TauriEvent,
   type TunnelsDisabledPayload,
+  type UpdateState,
 } from '../rust-api/types';
 import { useAppStore } from '../store/useAppStore';
 import { resolveMfaStepPlan, shouldStartMfa } from '../utils/mfa';
+import { Snackbar } from './snackbar/snackbar';
 
 const urlOrigin = (url: string): string => {
   try {
@@ -62,6 +69,23 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
         });
       } catch (err) {
         void logError(`Failed to retrieve pending add-instance deep link: ${err}`);
+      }
+    };
+
+    const showUpdateResult = async () => {
+      if (getCurrentWindow().label !== WindowId.FullView) return;
+      try {
+        const result = await api.takeUpdateResult();
+        if (!result) return;
+        if (result.succeeded) {
+          Snackbar.success(
+            `The application has been successfully updated to version ${result.version}.`,
+          );
+        } else {
+          Snackbar.error(result.message || 'The update did not complete.');
+        }
+      } catch (err) {
+        void logError(`Failed to read the update result: ${err}`);
       }
     };
 
@@ -199,9 +223,9 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
         void queryClient.invalidateQueries({ queryKey: ['tunnel-details'] });
       }),
 
-      listen(TauriEvent.AppVersionFetch, (event) => {
+      listen<NewAppVersionInfo>(TauriEvent.AppVersionFetch, (event) => {
         void debug(`UI Received event AppVersionFetch: ${JSON.stringify(event.payload)}`);
-        void queryClient.invalidateQueries({ queryKey: ['latest-app-version'] });
+        queryClient.setQueryData(getLatestAppVersionQueryOptions.queryKey, event.payload);
       }),
 
       listen(TauriEvent.ConfigChanged, (event) => {
@@ -262,9 +286,35 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
         void queryClient.invalidateQueries({ queryKey: ['instances'] });
         void queryClient.invalidateQueries({ queryKey: ['tunnels'] });
       }),
+
+      listen<UpdateState>(TauriEvent.UpdateStateChanged, (event) => {
+        queryClient.setQueryData(getUpdateStateQueryOptions.queryKey, event.payload);
+        const failure = event.payload.phase === 'failed' ? event.payload : null;
+        // the service may have picked a release this window hasn't heard of yet
+        if (
+          failure &&
+          failure.version !==
+            queryClient.getQueryData(getLatestAppVersionQueryOptions.queryKey)?.version
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: getLatestAppVersionQueryOptions.queryKey,
+          });
+        }
+        if (failure && getCurrentWindow().label === WindowId.FullView) {
+          Snackbar.error(`Couldn't install the update: ${failure.message}`);
+        }
+      }),
+
+      listen(TauriEvent.OpenUpdatePage, () => {
+        if (getCurrentWindow().label !== WindowId.FullView) return;
+        void navigate({ to: '/full/update' });
+      }),
+
+      listen(TauriEvent.UpdateFinished, () => void showUpdateResult()),
     ]);
     // A link stored before the listener existed sent its event to nobody.
     void unlisteners.then(() => openPendingAddInstance());
+    void unlisteners.then(() => showUpdateResult());
 
     return () => {
       void unlisteners.then((fns) => fns.forEach((fn) => void fn()));

@@ -6,7 +6,7 @@
   "remote": {
     "urls": ["http://localhost:5072/*"]
   },
-  "windows": ["compact-view", "full-view", "welcome"],
+  "windows": ["compact-view", "full-view", "welcome", "update-progress"],
   "permissions": [
     "core:webview:allow-create-webview",
     "core:webview:allow-create-webview-window",
