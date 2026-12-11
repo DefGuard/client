@@ -27,6 +27,8 @@ prost = "0.14"
 qrcode = { version = "0.15", features = ["image"] }
 regex = "1.13"
 reqwest = { version = "0.13", features = ["cookies", "json"] }
+rustls = { version = "0.23", features = ["aws-lc-rs"] }
+rustls-platform-verifier = "0.7"
 rust-ini = "0.21"
 secrecy = "0.10"
 semver = { version = "1.0", features = ["serde"] }

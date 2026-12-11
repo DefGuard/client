@@ -123,7 +123,7 @@ pub async fn enrollment_start(
     proxy_url: Url,
     token: String,
 ) -> Result<(EnrollmentSession, EnrollmentStartResponse), EnrollmentError> {
-    let client = Client::builder()
+    let client = defguard_client_common::tls::http_client_builder()
         .connect_timeout(ENROLLMENT_CONNECT_TIMEOUT)
         .timeout(ENROLLMENT_REQ_TIMEOUT)
         .build()
@@ -479,7 +479,9 @@ mod tests {
         EnrollmentSession {
             cookie: "defguard_proxy=test-session-cookie".into(),
             proxy_url: mock_url(server),
-            client: Client::new(),
+            client: defguard_client_common::tls::http_client_builder()
+                .build()
+                .expect("HTTP client should build"),
         }
     }
 

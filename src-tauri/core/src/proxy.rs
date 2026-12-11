@@ -20,14 +20,16 @@ static PLATFORM_HEADER: LazyLock<String> = LazyLock::new(build_platform_header);
 
 #[cfg(not(test))]
 fn build_http_client() -> Client {
-    Client::new()
+    defguard_client_common::tls::http_client_builder()
+        .build()
+        .expect("HTTP client should build")
 }
 
 // Each tokio test has its own runtime, and a pooled connection dies with the runtime that
 // opened it while wiremock hands its port to the next test, which would then reuse it.
 #[cfg(test)]
 fn build_http_client() -> Client {
-    Client::builder()
+    defguard_client_common::tls::http_client_builder()
         .pool_max_idle_per_host(0)
         .build()
         .expect("test HTTP client should build")

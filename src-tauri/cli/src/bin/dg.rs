@@ -317,7 +317,9 @@ struct ApiError {
 /// Enroll device.
 async fn enroll(base_url: &Url, token: String) -> Result<CliConfig, CliError> {
     debug!("Starting enrollment through Defguard Proxy at {base_url}.");
-    let client = Client::builder().cookie_store(true).build()?;
+    let client = common::tls::http_client_builder()
+        .cookie_store(true)
+        .build()?;
     let mut url = base_url.clone();
     url.set_path("/api/v1/enrollment/start");
     let result = client
@@ -466,7 +468,10 @@ async fn poll_config(config: &mut CliConfig) {
         );
         return;
     };
-    let client = match Client::builder().cookie_store(true).build() {
+    let client = match common::tls::http_client_builder()
+        .cookie_store(true)
+        .build()
+    {
         Ok(client) => client,
         Err(err) => {
             error!("Failed to create a new HTTP client for config polling: {err}");

@@ -1695,7 +1695,9 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
         and operating system: {operating_system}"
     );
 
-    let client = reqwest::Client::new();
+    let client = defguard_client_common::tls::http_client_builder()
+        .build()
+        .expect("HTTP client should build");
     let res = client
         .post(UPDATE_CHECK_URL)
         .json(&request_data)
