@@ -199,7 +199,6 @@ export const TauriEvent = {
   TunnelsDisabled: 'tunnel-disabled-by-policy',
   TunnelsEnabled: 'tunnel-enabled-by-policy',
   // The compact view emits this event to the full view.
-  RouteConflict: 'route-conflict',
   SystemExtensionRequired: 'system-extension-required',
 } as const;
 

@@ -7,12 +7,7 @@ import { Fragment, type PropsWithChildren, useEffect } from 'react';
 import { runConfigureFactorsRequest } from '../../pages/full/ConfigureMfaPage/hooks/runConfigureFactorsRequest';
 import { mfaMethodToConnectModalView } from '../../pages/full/OverviewPage/components/ConnectModal/hooks/types';
 import { useConnectModal } from '../../pages/full/OverviewPage/components/ConnectModal/hooks/useConnectModal';
-import {
-  handleFullViewConnectError,
-  openRouteConflictModal,
-  preflightConnect,
-  type RouteConflictPayload,
-} from '../components/LocationCard/api/connectError';
+import { preflightConnect } from '../components/LocationCard/api/connectError';
 import { openSystemExtensionModal } from '../components/LocationCard/api/systemExtension';
 import { WindowId } from '../consts';
 import { useAppData } from '../providers/AppDataContext';
@@ -28,7 +23,7 @@ import {
   type TunnelsDisabledPayload,
 } from '../rust-api/types';
 import { useAppStore } from '../store/useAppStore';
-import { resolveMfaStepPlan, shouldStartMfa } from '../utils/mfa';
+import { resolveMfaStepPlan } from '../utils/mfa';
 
 const urlOrigin = (url: string): string => {
   try {
@@ -119,15 +114,8 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
               connection_type: ConnectionType.Location,
               active: false,
             };
-            void preflightConnect(location).then((conflicts) => {
-              if (!conflicts) return;
-              if (conflicts.length > 0) {
-                openRouteConflictModal(location, conflicts, () =>
-                  openMfaModalOrLog(location),
-                );
-              } else {
-                openMfaModalOrLog(location);
-              }
+            void preflightConnect().then((canConnect) => {
+              if (canConnect) openMfaModalOrLog(location);
             });
           }
         },
@@ -145,28 +133,6 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
       listen(TauriEvent.SystemExtensionRequired, () => {
         if (getCurrentWindow().label !== WindowId.FullView) return;
         void navigate({ to: '/full/overview' }).then(openSystemExtensionModal);
-      }),
-
-      listen<RouteConflictPayload>(TauriEvent.RouteConflict, (event) => {
-        if (getCurrentWindow().label !== WindowId.FullView) return;
-        const { location, conflicts } = event.payload;
-        if (shouldStartMfa(location)) {
-          openRouteConflictModal(location, conflicts, () => openMfaModalOrLog(location));
-          return;
-        }
-        // The connect is not awaited, so the confirm modal closes before a new error can reopen it.
-        const connect = () => {
-          void api
-            .connect({
-              connectionType: location.connection_type,
-              locationId: location.id,
-            })
-            .catch(async (err: unknown) => {
-              await navigate({ to: '/full/overview' });
-              handleFullViewConnectError(location, err, connect);
-            });
-        };
-        openRouteConflictModal(location, conflicts, connect);
       }),
 
       listen(TauriEvent.ConnectionChanged, (event) => {
