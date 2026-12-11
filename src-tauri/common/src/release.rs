@@ -1,35 +1,15 @@
 use semver::Version;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum ReleaseVersionError {
-    Invalid(String),
-    PreRelease(String),
-}
-
-impl std::fmt::Display for ReleaseVersionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Invalid(value) => write!(f, "invalid version {value}"),
-            Self::PreRelease(value) => write!(f, "refusing pre-release version {value}"),
-        }
-    }
-}
-
-impl std::error::Error for ReleaseVersionError {}
-
 /// The version ends up in a URL and a file name, so only a plain release version is accepted.
-pub fn parse_release_version(value: &str) -> Result<Version, ReleaseVersionError> {
-    let version =
-        Version::parse(value).map_err(|_| ReleaseVersionError::Invalid(value.to_owned()))?;
+pub fn parse_release_version(value: &str) -> Result<Version, String> {
+    let version = Version::parse(value).map_err(|_| format!("invalid version {value}"))?;
     if !version.pre.is_empty() || !version.build.is_empty() {
-        return Err(ReleaseVersionError::PreRelease(value.to_owned()));
+        return Err(format!("refusing pre-release version {value}"));
     }
     Ok(version)
 }
 
-/// Whether `latest` is a release that can replace `current`.
-///
-/// Shared by the client and the Windows service so they never disagree about an update.
+/// Shared by the client and the Windows service so they agree on whether to update.
 #[must_use]
 pub fn is_update_available(latest: &str, current: &str) -> bool {
     let (Ok(latest), Ok(current)) = (parse_release_version(latest), Version::parse(current)) else {

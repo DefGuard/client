@@ -18,7 +18,7 @@ export const useUpdateWindowState = (): UpdateWindowState => {
         );
       },
     );
-    // a failure emitted before the listener existed reached nobody
+    // an event sent before the listener was attached is lost
     void unlisten.then(() =>
       queryClient.invalidateQueries({
         queryKey: getUpdateWindowStateQueryOptions.queryKey,

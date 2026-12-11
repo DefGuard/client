@@ -1,6 +1,5 @@
-//! The DMG build updates itself with the Tauri updater: it downloads the signed bundle from the
-//! release pkgs.defguard.net picks, replaces the app in place and restarts it. A failure keeps
-//! the app running and is reported through the update state.
+//! The DMG build updates itself in place with the Tauri updater and restarts.
+//! A failure keeps the app running and is reported through the update state.
 
 use std::time::{Duration, Instant};
 
@@ -9,7 +8,7 @@ use objc2_foundation::{ns_string, NSUserDefaults};
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_updater::UpdaterExt;
 
-use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState};
+use super::{set_stage, ActiveStage, UpdateCapability, UpdateFailure, UpdateResult};
 use crate::commands::get_latest_app_version;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
@@ -63,9 +62,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
 
     let version = update.version.clone();
     info!("Downloading version {version}");
-    set_state(
+    set_stage(
         app,
-        UpdateState::Downloading {
+        ActiveStage::Downloading {
             version: version.clone(),
             downloaded: 0,
             total: None,
@@ -82,9 +81,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
                     return;
                 }
                 last_report = Instant::now();
-                set_state(
+                set_stage(
                     app,
-                    UpdateState::Downloading {
+                    ActiveStage::Downloading {
                         version: version.clone(),
                         downloaded,
                         total,
@@ -92,9 +91,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
                 );
             },
             || {
-                set_state(
+                set_stage(
                     app,
-                    UpdateState::Verifying {
+                    ActiveStage::Verifying {
                         version: version.clone(),
                     },
                 );
@@ -102,9 +101,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
         )
         .await
         .map_err(plugin_failure)?;
-    set_state(
+    set_stage(
         app,
-        UpdateState::Installing {
+        ActiveStage::Installing {
             version: version.clone(),
         },
     );
@@ -127,7 +126,7 @@ pub(super) async fn capability(app: &AppHandle) -> UpdateCapability {
 
 /// CI publishes `latest.json` with each release.
 fn manifest_url(version: &str) -> Result<Url, UpdateFailure> {
-    let version = parse_release_version(version).map_err(|err| fatal(err.to_string()))?;
+    let version = parse_release_version(version).map_err(fatal)?;
     Url::parse(&format!("{RELEASES_DOWNLOAD_URL}/v{version}/latest.json"))
         .map_err(|err| fatal(err.to_string()))
 }

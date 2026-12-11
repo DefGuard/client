@@ -12,7 +12,7 @@ use defguard_client_core::{
     connection::daemon_client::DAEMON_CLIENT, proto::client::v1::UpdateOutcome,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Builder, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Builder, Emitter, Manager, State, WebviewWindowBuilder};
 use tokio::time::{sleep, Instant};
 
 use crate::{error::Error, events::EventKey};
@@ -66,14 +66,6 @@ fn verdict(outcome: Option<&UpdateOutcome>, version: &str) -> Option<Verdict> {
     (outcome.finished && outcome.version == version).then_some(Verdict::Succeeded)
 }
 
-fn update_window_ui_url() -> WebviewUrl {
-    if cfg!(any(defguard_client_dev)) {
-        WebviewUrl::External("http://localhost:5072/update-progress/".parse().unwrap())
-    } else {
-        WebviewUrl::App("update-progress/".into())
-    }
-}
-
 /// Shows the window until the update to `version` finishes. `client_exe` is the installed client.
 pub fn run(version: String, client_exe: PathBuf) {
     Builder::default()
@@ -96,16 +88,19 @@ pub fn run(version: String, client_exe: PathBuf) {
             restart_from_update_window
         ])
         .setup(move |app| {
-            let mut window =
-                WebviewWindowBuilder::new(app, UPDATE_WINDOW_ID, update_window_ui_url())
-                    .title("Defguard")
-                    .inner_size(WINDOW_WIDTH, WINDOW_HEIGHT)
-                    .resizable(false)
-                    .maximizable(false)
-                    .minimizable(false)
-                    .decorations(false)
-                    .always_on_top(true)
-                    .center();
+            let mut window = WebviewWindowBuilder::new(
+                app,
+                UPDATE_WINDOW_ID,
+                crate::window_manager::ui_url("update-progress/"),
+            )
+            .title("Defguard")
+            .inner_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .decorations(false)
+            .always_on_top(true)
+            .center();
             // Kept apart from the client's own profile, which the relaunched client needs.
             if let Ok(dir) = app.path().app_local_data_dir() {
                 window = window.data_directory(dir.join("update-window"));

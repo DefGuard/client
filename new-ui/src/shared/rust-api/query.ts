@@ -102,11 +102,15 @@ export const getAutostartEnabledQueryOptions = queryOptions({
 export const getLatestAppVersionQueryOptions = queryOptions({
   queryKey: ['latest-app-version'] as const,
   queryFn: () => api.getLatestAppVersion(),
+  // the backend polls this and pushes results as AppVersionFetch events
+  staleTime: 60 * 60 * 1000,
 });
 
 export const getUpdateStateQueryOptions = queryOptions({
   queryKey: ['update-state'] as const,
   queryFn: () => api.getUpdateState(),
+  // kept current by UpdateStateChanged events
+  staleTime: Infinity,
 });
 
 export const getUpdateWindowStateQueryOptions = queryOptions({
@@ -117,6 +121,7 @@ export const getUpdateWindowStateQueryOptions = queryOptions({
 export const getUpdateCapabilityQueryOptions = queryOptions({
   queryKey: ['update-capability'] as const,
   queryFn: () => api.getUpdateCapability(),
+  staleTime: Infinity,
 });
 
 export const getProvisioningConfigQueryOptions = queryOptions({

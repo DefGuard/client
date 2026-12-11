@@ -1,22 +1,8 @@
 import type { UpdateState } from '../../../../shared/rust-api/types';
 
-export type ActiveUpdateState = Extract<
-  UpdateState,
-  { stage: 'checking' | 'downloading' | 'verifying' | 'installing' }
->;
+export type ActiveUpdateState = Extract<UpdateState, { phase: 'active' }>;
 
-export type FailedUpdateState = Extract<UpdateState, { stage: 'failed' }>;
-
-export const isActiveUpdate = (
-  state: UpdateState | undefined,
-): state is ActiveUpdateState => {
-  return (
-    state?.stage === 'checking' ||
-    state?.stage === 'downloading' ||
-    state?.stage === 'verifying' ||
-    state?.stage === 'installing'
-  );
-};
+export type FailedUpdateState = Extract<UpdateState, { phase: 'failed' }>;
 
 export const progressLabel = (state: ActiveUpdateState): string => {
   switch (state.stage) {

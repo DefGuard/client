@@ -1736,6 +1736,7 @@ pub fn cancel_update(updater: State<'_, Updater>) {
 }
 
 #[tauri::command]
+#[must_use]
 pub fn get_update_state(updater: State<'_, Updater>) -> UpdateState {
     updater.state()
 }

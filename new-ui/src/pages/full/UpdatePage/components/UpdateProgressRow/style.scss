@@ -25,12 +25,22 @@
     column-gap: var(--spacing-md);
     min-width: 0;
 
+    // the hidden "100%" reserves the widest width so the bar never resizes
     & > .value {
+      display: grid;
       flex: none;
-      width: var(--value-width, auto);
-      font: var(--t-body-xs-600);
-      color: var(--fg-white-100);
-      text-align: left;
+
+      & > p {
+        grid-area: 1 / 1;
+        font: var(--t-body-xs-600);
+        color: var(--fg-white-100);
+        font-variant-numeric: tabular-nums;
+        text-align: left;
+      }
+
+      & > .placeholder {
+        visibility: hidden;
+      }
     }
   }
 

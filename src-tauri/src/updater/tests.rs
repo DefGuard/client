@@ -8,10 +8,10 @@ fn only_active_stages_count_as_running() {
         retryable: true,
     }
     .is_running());
-    assert!(UpdateState::Checking.is_running());
-    assert!(UpdateState::Installing {
+    assert!(UpdateState::Active(ActiveStage::Checking).is_running());
+    assert!(UpdateState::Active(ActiveStage::Installing {
         version: "2.4.0".into()
-    }
+    })
     .is_running());
 }
 
@@ -23,16 +23,17 @@ fn launched_after_update_is_taken_once() {
 }
 
 #[test]
-fn serializes_states_with_a_stage_tag() {
-    let json = serde_json::to_value(UpdateState::Downloading {
+fn serializes_active_states_with_phase_and_stage_tags() {
+    let json = serde_json::to_value(UpdateState::Active(ActiveStage::Downloading {
         version: "2.4.0".into(),
         downloaded: 10,
         total: Some(100),
-    })
+    }))
     .unwrap();
     assert_eq!(
         json,
         serde_json::json!({
+            "phase": "active",
             "stage": "downloading",
             "version": "2.4.0",
             "downloaded": 10,
@@ -51,9 +52,15 @@ fn serializes_failure_with_retryable_flag() {
     assert_eq!(
         json,
         serde_json::json!({
-            "stage": "failed",
+            "phase": "failed",
             "message": "download failed",
             "retryable": true,
         })
     );
+}
+
+#[test]
+fn serializes_idle_with_only_a_phase() {
+    let json = serde_json::to_value(UpdateState::Idle).unwrap();
+    assert_eq!(json, serde_json::json!({ "phase": "idle" }));
 }

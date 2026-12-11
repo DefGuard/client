@@ -14,7 +14,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@chenglou/pretext": "1.0.0",
     "@floating-ui/react": "^0.27.20",
     "@fluentui/keyboard-keys": "^9.0.10",
     "@rive-app/canvas": "2.57.0",

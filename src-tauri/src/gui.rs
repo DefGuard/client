@@ -208,7 +208,6 @@ pub fn run_app(launched_after_update: bool) {
             get_update_state,
             get_update_capability,
             take_update_result,
-            open_update_page,
             get_client_build_version,
             start_global_logwatcher,
             stop_global_logwatcher,
@@ -497,8 +496,9 @@ pub fn run_app(launched_after_update: bool) {
                 .with_session_state(persisted_session.into());
             app.manage(state);
             app.manage(Updater::new(launched_after_update));
+            // Deleting leftover client copies can be slow on a scanned temp folder.
             #[cfg(windows)]
-            crate::updater::windows::clean_up();
+            tauri::async_runtime::spawn_blocking(crate::updater::windows::clean_up);
 
             // Pre-build windows hidden so they can be shown/hidden without recreation.
             if let Err(e) = WindowManager::build_tray_window(app_handle) {

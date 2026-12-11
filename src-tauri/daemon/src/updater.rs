@@ -166,10 +166,8 @@ fn last_outcome() -> std::sync::MutexGuard<'static, Option<UpdateOutcome>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Starts downloading the latest release and reports progress through the returned channel.
-///
-/// Dropping the receiver before `Installing` cancels the update. After `Installing` the service
-/// waits for `caller` to exit, closes the remaining clients and runs the installer.
+/// Dropping the receiver before `Installing` cancels the update. After it, the service waits for
+/// `caller` to exit, closes the other clients and runs the installer.
 pub fn start_update(
     caller: Option<PipeClient>,
 ) -> Result<mpsc::Receiver<Result<UpdateProgress, Status>>, UpdateError> {
@@ -351,8 +349,7 @@ fn report_and_relaunch(dir: UpdatesDir, delay: Duration, installer_failure: Opti
     conclude(pending, failure, delay, dir);
 }
 
-/// Publishes the outcome and brings back the clients that quit for the installer. The MSI's own
-/// launch action can't do this: msiexec runs as SYSTEM and can't reach the users' sessions.
+/// Relaunches the clients here because msiexec runs as SYSTEM and can't reach users' sessions.
 fn conclude(pending: PendingUpdate, failure: Option<String>, delay: Duration, dir: UpdatesDir) {
     match &failure {
         None => info!("Updated to version {VERSION}"),
@@ -406,7 +403,7 @@ async fn latest_version(client: &Client) -> Result<Version, UpdateError> {
         .await
         .map_err(check)?;
 
-    parse_release_version(&response.version).map_err(|err| UpdateError::Check(err.to_string()))
+    parse_release_version(&response.version).map_err(UpdateError::Check)
 }
 
 /// Downloads the installer and returns a read-only handle that blocks writes by others.
@@ -756,8 +753,7 @@ fn wait_for_exit(pid: u32, timeout: Duration) {
     }
 }
 
-/// Closes every installed client still running, so the installer can replace it, and returns
-/// their sessions to relaunch it there afterwards.
+/// Closes running clients so the installer can replace them, returning their sessions.
 fn close_clients() -> Vec<u32> {
     let Ok(expected) = client_exe() else {
         return Vec::new();
@@ -803,7 +799,7 @@ fn is_update_window(name: &str) -> bool {
     name.starts_with(UPDATE_WINDOW_EXE_PREFIX) && name.ends_with(".exe")
 }
 
-/// Sessions with an update window open, which offers the user the client's relaunch itself.
+/// Sessions with an update window open, which offers its own relaunch.
 fn update_window_sessions() -> Vec<u32> {
     processes_matching(is_update_window)
         .into_iter()
@@ -866,12 +862,8 @@ fn relaunch_targets(sessions: &[u32], console: Option<u32>) -> Vec<u32> {
     }
 }
 
-/// After a failure the update window's restart button brings the client back, so the user
-/// decides when. Sessions without a window still get it, the window may have died.
-fn sessions_to_relaunch(targets: Vec<u32>, window_sessions: &[u32], failed: bool) -> Vec<u32> {
-    if !failed {
-        return targets;
-    }
+/// An update window's restart button lets the user pick the moment, so its session is skipped.
+fn sessions_to_relaunch(targets: Vec<u32>, window_sessions: &[u32]) -> Vec<u32> {
     targets
         .into_iter()
         .filter(|session| {
@@ -898,7 +890,7 @@ fn relaunch_clients(sessions: &[u32], failed: bool) {
     } else {
         Vec::new()
     };
-    for session in sessions_to_relaunch(targets, &window_sessions, failed) {
+    for session in sessions_to_relaunch(targets, &window_sessions) {
         relaunch_client(session);
     }
 }
@@ -1002,9 +994,8 @@ mod tests {
 
     #[test]
     fn leaves_the_relaunch_to_update_windows_only_after_a_failure() {
-        assert_eq!(sessions_to_relaunch(vec![1, 2], &[1], false), [1, 2]);
-        assert_eq!(sessions_to_relaunch(vec![1, 2], &[1], true), [2]);
-        assert_eq!(sessions_to_relaunch(vec![1, 2], &[], true), [1, 2]);
+        assert_eq!(sessions_to_relaunch(vec![1, 2], &[1]), [2]);
+        assert_eq!(sessions_to_relaunch(vec![1, 2], &[]), [1, 2]);
     }
 
     #[test]

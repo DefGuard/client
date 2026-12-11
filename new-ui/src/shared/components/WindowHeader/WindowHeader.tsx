@@ -1,14 +1,18 @@
 import clsx from 'clsx';
 import './style.scss';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { useCallback, useId } from 'react';
+import { useId } from 'react';
 import { useUpdateAvailable } from '../../hooks/useUpdateAvailable';
 import { useUpdateNotification } from '../../hooks/useUpdateNotification';
 import { api } from '../../rust-api/api';
+import { TauriEvent } from '../../rust-api/types';
+import { emitInFullView } from '../../utils/emitInFullView';
 import { isPresent } from '../../utils/isPresent';
 import { WindowHeaderUpdateButton } from '../WindowHeaderUpdateButton/WindowHeaderUpdateButton';
 import { ConnectionWatcher } from './components/ConnectionWatcher/ConnectionsWatcher';
+
+// The full view navigates on this event, so it works from either window.
+const openUpdatePage = () => void emitInFullView(TauriEvent.OpenUpdatePage);
 
 type Variant = 'compact' | 'desktop';
 
@@ -22,16 +26,7 @@ export const WindowHeader = ({ variant }: Props) => {
     queryKey: ['client-build-version'],
   });
 
-  const navigate = useNavigate();
   const { updateAvailable } = useUpdateAvailable();
-
-  const openUpdatePage = useCallback(() => {
-    if (variant === 'desktop') {
-      void navigate({ to: '/full/update' });
-    } else {
-      void api.openUpdatePage();
-    }
-  }, [navigate, variant]);
 
   useUpdateNotification(openUpdatePage);
 

@@ -17,15 +17,16 @@ const totalBytes = 80_000_000;
 const downloadedFractions = [0, 0.1, 0.5, 1];
 
 const variants: Variant[] = [
-  { title: 'Checking', state: { stage: 'checking' } },
+  { title: 'Checking', state: { phase: 'active', stage: 'checking' } },
   {
     title: 'Downloading, size unknown',
-    state: { stage: 'downloading', version, downloaded: 0, total: null },
+    state: { phase: 'active', stage: 'downloading', version, downloaded: 0, total: null },
   },
   ...downloadedFractions.map(
     (fraction): Variant => ({
       title: `Downloading ${Math.round(fraction * 100)}%`,
       state: {
+        phase: 'active',
         stage: 'downloading',
         version,
         downloaded: Math.round(totalBytes * fraction),
@@ -33,12 +34,15 @@ const variants: Variant[] = [
       },
     }),
   ),
-  { title: 'Verifying', state: { stage: 'verifying', version } },
-  { title: 'Installing, cancel disabled', state: { stage: 'installing', version } },
+  { title: 'Verifying', state: { phase: 'active', stage: 'verifying', version } },
+  {
+    title: 'Installing, cancel disabled',
+    state: { phase: 'active', stage: 'installing', version },
+  },
   {
     title: 'Failed, retryable',
     state: {
-      stage: 'failed',
+      phase: 'failed',
       message: 'download failed: error sending request',
       retryable: true,
     },
@@ -46,7 +50,7 @@ const variants: Variant[] = [
   {
     title: 'Failed, final',
     state: {
-      stage: 'failed',
+      phase: 'failed',
       message: 'installer signature rejected: signer certificate not found',
       retryable: false,
     },

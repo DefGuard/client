@@ -16,7 +16,6 @@ import {
 import type { NewAppVersionInfo } from '../../../../../shared/rust-api/types';
 import { ThemeSpacing } from '../../../../../shared/types';
 import { isPresent } from '../../../../../shared/utils/isPresent';
-import { isActiveUpdate } from '../../utils/updateProgress';
 import { UpdateProgressRow } from '../UpdateProgressRow/UpdateProgressRow';
 
 type Props = {
@@ -25,20 +24,10 @@ type Props = {
 
 export const UpdateAvailable = ({ info }: Props) => {
   const { data: capability } = useQuery(getUpdateCapabilityQueryOptions);
-  const { data: state } = useQuery(getUpdateStateQueryOptions);
-
-  const { mutate: startUpdate, isPending } = useMutation({
-    mutationFn: api.startUpdate,
-    onError: (e) => {
-      void logError(`Starting update failed: ${e}`);
-      Snackbar.error(`Couldn't start the update: ${e}`);
-    },
-  });
 
   const canInstallInPlace =
     capability?.supported === true && !capability.disabled_by_policy;
   const managed = capability?.disabled_by_policy === true;
-  const failed = state?.stage === 'failed';
 
   return (
     <div className="update-available">
@@ -53,30 +42,9 @@ export const UpdateAvailable = ({ info }: Props) => {
           Read in blog
         </button>
       </p>
-      {canInstallInPlace && (isActiveUpdate(state) || state?.stage === 'failed') && (
-        <UpdateProgressRow
-          state={state}
-          onCancel={() => void api.cancelUpdate()}
-          onRetry={() => startUpdate()}
-          retrying={isPending}
-        />
-      )}
-      {canInstallInPlace && !isActiveUpdate(state) && !failed && (
-        <div className="actions">
-          <Button text="Update now" loading={isPending} onClick={() => startUpdate()} />
-        </div>
-      )}
-      {canInstallInPlace && failed && !state.retryable && (
-        <div className="actions">
-          <Button
-            text="Download installer"
-            variant={ButtonVariant.Secondary}
-            iconRight={IconKind.OpenInNewWindow}
-            onClick={() => openUrl(info.update_url)}
-          />
-        </div>
-      )}
-      {!canInstallInPlace && (
+      {canInstallInPlace ? (
+        <InstallInPlace updateUrl={info.update_url} />
+      ) : (
         <div className="actions">
           <Button
             text={managed ? 'Download installer' : 'Update now'}
@@ -104,5 +72,47 @@ export const UpdateAvailable = ({ info }: Props) => {
         </>
       )}
     </div>
+  );
+};
+
+// Its own component so progress events don't re-render the release notes.
+const InstallInPlace = ({ updateUrl }: { updateUrl: string }) => {
+  const { data: state } = useQuery(getUpdateStateQueryOptions);
+
+  const { mutate: startUpdate, isPending } = useMutation({
+    mutationFn: api.startUpdate,
+    onError: (e) => {
+      void logError(`Starting update failed: ${e}`);
+      Snackbar.error(`Couldn't start the update: ${e}`);
+    },
+  });
+
+  if (!isPresent(state) || state.phase === 'idle') {
+    return (
+      <div className="actions">
+        <Button text="Update now" loading={isPending} onClick={() => startUpdate()} />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <UpdateProgressRow
+        state={state}
+        onCancel={() => void api.cancelUpdate()}
+        onRetry={() => startUpdate()}
+        retrying={isPending}
+      />
+      {state.phase === 'failed' && !state.retryable && (
+        <div className="actions">
+          <Button
+            text="Download installer"
+            variant={ButtonVariant.Secondary}
+            iconRight={IconKind.OpenInNewWindow}
+            onClick={() => openUrl(updateUrl)}
+          />
+        </div>
+      )}
+    </>
   );
 };

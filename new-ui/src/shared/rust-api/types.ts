@@ -153,7 +153,6 @@ export const TauriCommand = {
   GetUpdateState: 'get_update_state',
   GetUpdateCapability: 'get_update_capability',
   TakeUpdateResult: 'take_update_result',
-  OpenUpdatePage: 'open_update_page',
   GetUpdateWindowState: 'get_update_window_state',
   RestartFromUpdateWindow: 'restart_from_update_window',
   GetClientBuildVersion: 'get_client_build_version',
@@ -451,16 +450,20 @@ export type NewAppVersionInfo = {
   update_available: boolean;
 };
 
-/** Mirrors `UpdateState` in src-tauri/src/updater.rs. */
-export type UpdateState =
-  | { stage: 'idle' }
+/** Mirrors `ActiveStage` in src-tauri/src/updater/mod.rs. */
+export type ActiveUpdateStage =
   | { stage: 'checking' }
   | { stage: 'downloading'; version: string; downloaded: number; total: number | null }
   | { stage: 'verifying'; version: string }
-  | { stage: 'installing'; version: string }
-  | { stage: 'failed'; message: string; retryable: boolean };
+  | { stage: 'installing'; version: string };
 
-/** Mirrors `UpdateWindowState` in src-tauri/src/update_window.rs. */
+/** Mirrors `UpdateState` in src-tauri/src/updater/mod.rs. */
+export type UpdateState =
+  | { phase: 'idle' }
+  | ({ phase: 'active' } & ActiveUpdateStage)
+  | { phase: 'failed'; message: string; retryable: boolean };
+
+/** Mirrors `UpdateWindowState` in src-tauri/src/updater/windows/update_window.rs. */
 export type UpdateWindowState = 'in_progress' | 'failed';
 
 export type UpdateCapability = {

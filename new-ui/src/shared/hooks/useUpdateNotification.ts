@@ -1,21 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { create } from 'zustand';
 import { Snackbar } from '../providers/snackbar/snackbar';
 import { SnackbarVariant } from '../providers/snackbar/types';
 import { isPresent } from '../utils/isPresent';
 import { useUpdateAvailable } from './useUpdateAvailable';
 
-interface NotifiedStore {
-  notified: string[];
-  markNotified: (version: string) => void;
-}
+// Shared by every mounted header, so each version is announced once.
+const notified = new Set<string>();
 
-export const useUpdateNotificationStore = create<NotifiedStore>((set) => ({
-  notified: [],
-  markNotified: (version) => {
-    set((state) => ({ notified: [...state.notified, version] }));
-  },
-}));
+export const resetUpdateNotifications = () => notified.clear();
 
 const snackbarId = 'update-available';
 
@@ -30,9 +22,8 @@ export const useUpdateNotification = (onUpdateNow: () => void) => {
 
   useEffect(() => {
     if (!isPresent(version)) return;
-    const { notified, markNotified } = useUpdateNotificationStore.getState();
-    if (notified.includes(version)) return;
-    markNotified(version);
+    if (notified.has(version)) return;
+    notified.add(version);
     const anchor = Snackbar.custom({
       id: snackbarId,
       variant: SnackbarVariant.Success,

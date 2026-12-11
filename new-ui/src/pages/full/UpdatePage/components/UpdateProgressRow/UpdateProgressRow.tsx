@@ -1,5 +1,4 @@
 import './style.scss';
-import { type CSSProperties, useMemo, useState } from 'react';
 import { IconButton } from '../../../../../shared/components/IconButton/IconButton';
 import { IconButtonVariant } from '../../../../../shared/components/IconButton/types';
 import { ProgressBar } from '../../../../../shared/components/ProgressBar/ProgressBar';
@@ -11,7 +10,6 @@ import {
   progressLabel,
   progressValue,
 } from '../../utils/updateProgress';
-import { useWidestPercentWidth } from './hooks/useWidestPercentWidth';
 
 type Props = {
   state: ActiveUpdateState | FailedUpdateState;
@@ -26,7 +24,7 @@ export const UpdateProgressRow = ({
   onRetry,
   retrying = false,
 }: Props) => {
-  if (state.stage === 'failed') {
+  if (state.phase === 'failed') {
     return <FailedRow state={state} onRetry={onRetry} retrying={retrying} />;
   }
   return <ActiveRow state={state} onCancel={onCancel} />;
@@ -38,35 +36,26 @@ type ActiveRowProps = {
 };
 
 const ActiveRow = ({ state, onCancel }: ActiveRowProps) => {
-  const [valueElement, setValueElement] = useState<HTMLParagraphElement | null>(null);
-  const valueWidth = useWidestPercentWidth(valueElement);
-  const value = useMemo(() => progressValue(state), [state]);
+  const value = progressValue(state);
   const canCancel = state.stage !== 'installing';
 
-  const style = useMemo((): CSSProperties => {
-    const res: Record<string, string> = {};
-    if (isPresent(valueWidth)) res['--value-width'] = `${valueWidth}px`;
-    return res as CSSProperties;
-  }, [valueWidth]);
-
   return (
-    <div className="update-progress-row" data-testid="update-progress" style={style}>
+    <div className="update-progress-row" data-testid="update-progress">
       <p className="label">{progressLabel(state)}</p>
       <div className="progress">
         <ProgressBar value={value} />
         {isPresent(value) && (
-          <p className="value" ref={setValueElement}>
-            {`${Math.round(value * 100)}%`}
-          </p>
+          <div className="value">
+            <p className="placeholder">100%</p>
+            <p>{`${Math.round(value * 100)}%`}</p>
+          </div>
         )}
       </div>
       <IconButton
         variant={IconButtonVariant.Small}
         icon="close"
         disabled={!canCancel}
-        onClick={() => {
-          if (canCancel) onCancel();
-        }}
+        onClick={onCancel}
       />
     </div>
   );

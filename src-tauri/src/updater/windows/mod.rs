@@ -13,8 +13,9 @@ use defguard_client_core::{
 };
 use tauri::AppHandle;
 use tonic::{Code, Status};
+use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
-use super::{set_state, UpdateCapability, UpdateFailure, UpdateResult, UpdateState};
+use super::{set_stage, ActiveStage, UpdateCapability, UpdateFailure, UpdateResult};
 
 pub mod update_window;
 
@@ -22,19 +23,18 @@ pub mod update_window;
 mod tests;
 
 const WINDOW_DIR: &str = "defguard-update";
-const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
-fn state_for(progress: &UpdateProgress) -> UpdateState {
+fn stage_for(progress: &UpdateProgress) -> ActiveStage {
     let version = progress.version.clone();
     match progress.stage() {
-        UpdateStage::Checking => UpdateState::Checking,
-        UpdateStage::Downloading => UpdateState::Downloading {
+        UpdateStage::Checking => ActiveStage::Checking,
+        UpdateStage::Downloading => ActiveStage::Downloading {
             version,
             downloaded: progress.downloaded_bytes,
             total: progress.total_bytes,
         },
-        UpdateStage::Verifying => UpdateState::Verifying { version },
-        UpdateStage::Installing => UpdateState::Installing { version },
+        UpdateStage::Verifying => ActiveStage::Verifying { version },
+        UpdateStage::Installing => ActiveStage::Installing { version },
     }
 }
 
@@ -65,9 +65,9 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
         .await
         .map_err(|status| failure_for(&status))?
     {
-        let state = state_for(&progress);
-        set_state(app, state.clone());
-        if let UpdateState::Installing { version } = state {
+        let stage = stage_for(&progress);
+        set_stage(app, stage.clone());
+        if let ActiveStage::Installing { version } = stage {
             info!("The service is installing version {version}, quitting the application.");
             if let Err(err) = spawn_update_window(&version) {
                 warn!("Failed to open the update window: {err}");
@@ -158,8 +158,7 @@ pub fn clean_up() {
     }
 }
 
-/// Starts the installed client from the update window, which owns the relaunch after a failed
-/// update.
+/// After a failed update the window, not the service, relaunches the client.
 fn launch_client(exe: &Path) -> io::Result<()> {
     Command::new(exe).arg(UPDATED_ARG).spawn().map(drop)
 }

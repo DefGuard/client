@@ -153,9 +153,6 @@ const getUpdateCapability = (): Promise<UpdateCapability> =>
 const takeUpdateResult = (): Promise<UpdateResult | null> =>
   invoke(TauriCommand.TakeUpdateResult);
 
-/** Surfaces the full view on the update page. Callable from either window. */
-const openUpdatePage = (): Promise<void> => invoke(TauriCommand.OpenUpdatePage);
-
 const getUpdateWindowState = (): Promise<UpdateWindowState> =>
   invoke(TauriCommand.GetUpdateWindowState);
 
@@ -431,7 +428,6 @@ export const api = {
   getUpdateState,
   getUpdateCapability,
   takeUpdateResult,
-  openUpdatePage,
   getUpdateWindowState,
   restartFromUpdateWindow,
   getClientBuildVersion,

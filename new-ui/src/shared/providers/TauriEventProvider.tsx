@@ -17,13 +17,18 @@ import { openSystemExtensionModal } from '../components/LocationCard/api/systemE
 import { WindowId } from '../consts';
 import { useAppData } from '../providers/AppDataContext';
 import { api } from '../rust-api/api';
-import { getInstancesQueryOptions, getUpdateStateQueryOptions } from '../rust-api/query';
+import {
+  getInstancesQueryOptions,
+  getLatestAppVersionQueryOptions,
+  getUpdateStateQueryOptions,
+} from '../rust-api/query';
 import {
   type ConfigureFactorsPayload,
   ConnectionType,
   type DeadConnectionDroppedPayload,
   type DeadConnectionReconnectedPayload,
   type LocationInfo,
+  type NewAppVersionInfo,
   TauriEvent,
   type TunnelsDisabledPayload,
   type UpdateState,
@@ -218,9 +223,9 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
         void queryClient.invalidateQueries({ queryKey: ['tunnel-details'] });
       }),
 
-      listen(TauriEvent.AppVersionFetch, (event) => {
+      listen<NewAppVersionInfo>(TauriEvent.AppVersionFetch, (event) => {
         void debug(`UI Received event AppVersionFetch: ${JSON.stringify(event.payload)}`);
-        void queryClient.invalidateQueries({ queryKey: ['latest-app-version'] });
+        queryClient.setQueryData(getLatestAppVersionQueryOptions.queryKey, event.payload);
       }),
 
       listen(TauriEvent.ConfigChanged, (event) => {
@@ -285,7 +290,7 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
       listen<UpdateState>(TauriEvent.UpdateStateChanged, (event) => {
         queryClient.setQueryData(getUpdateStateQueryOptions.queryKey, event.payload);
         if (
-          event.payload.stage === 'failed' &&
+          event.payload.phase === 'failed' &&
           getCurrentWindow().label === WindowId.FullView
         ) {
           Snackbar.error(`Couldn't install the update: ${event.payload.message}`);

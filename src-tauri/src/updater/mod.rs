@@ -30,11 +30,22 @@ use self::windows as platform;
 #[cfg(test)]
 mod tests;
 
+/// `phase` lets the UI tell a running update apart without listing its stages.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(tag = "stage", rename_all = "snake_case")]
+#[serde(tag = "phase", rename_all = "snake_case")]
 pub enum UpdateState {
     #[default]
     Idle,
+    Active(ActiveStage),
+    Failed {
+        message: String,
+        retryable: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum ActiveStage {
     Checking,
     Downloading {
         version: String,
@@ -47,10 +58,6 @@ pub enum UpdateState {
     Installing {
         version: String,
     },
-    Failed {
-        message: String,
-        retryable: bool,
-    },
 }
 
 #[derive(Debug)]
@@ -62,7 +69,7 @@ pub struct UpdateFailure {
 impl UpdateState {
     #[must_use]
     pub fn is_running(&self) -> bool {
-        !matches!(self, Self::Idle | Self::Failed { .. })
+        matches!(self, Self::Active(_))
     }
 }
 
@@ -122,7 +129,16 @@ impl Updater {
 
 fn set_state(app: &AppHandle, state: UpdateState) {
     *lock(&app.state::<Updater>().state) = state.clone();
-    if let Err(err) = app.emit(EventKey::UpdateStateChanged.into(), &state) {
+    emit_state(app, &state);
+}
+
+#[cfg(any(windows, all(target_os = "macos", feature = "macos_installer")))]
+fn set_stage(app: &AppHandle, stage: ActiveStage) {
+    set_state(app, UpdateState::Active(stage));
+}
+
+fn emit_state(app: &AppHandle, state: &UpdateState) {
+    if let Err(err) = app.emit(EventKey::UpdateStateChanged.into(), state) {
         error!("Failed to emit the update state: {err}");
     }
 }
@@ -158,12 +174,12 @@ pub fn start(app: &AppHandle) -> Result<(), Error> {
                 "An update is already in progress".into(),
             ));
         }
-        *state = UpdateState::Checking;
+        *state = UpdateState::Active(ActiveStage::Checking);
         let token = CancellationToken::new();
         *lock(&updater.cancel) = Some(token.clone());
         token
     };
-    set_state(app, UpdateState::Checking);
+    emit_state(app, &UpdateState::Active(ActiveStage::Checking));
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

@@ -35,7 +35,6 @@ pub enum EventKey {
     DeviceVerificationResolved,
     DeviceVerificationError,
     UpdateStateChanged,
-    OpenUpdatePage,
     UpdateFinished,
     UpdateWindowStateChanged,
 }
@@ -76,7 +75,6 @@ impl From<EventKey> for &'static str {
             EventKey::DeviceVerificationResolved => "device-verification-resolved",
             EventKey::DeviceVerificationError => "device-verification-error",
             EventKey::UpdateStateChanged => "update-state-changed",
-            EventKey::OpenUpdatePage => "open-update-page",
             EventKey::UpdateFinished => "update-finished",
             EventKey::UpdateWindowStateChanged => "update-window-state-changed",
         }

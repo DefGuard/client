@@ -3,10 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Snackbar } from '../providers/snackbar/snackbar';
 import type { NewAppVersionInfo } from '../rust-api/types';
 import { useUpdateAvailable } from './useUpdateAvailable';
-import {
-  useUpdateNotification,
-  useUpdateNotificationStore,
-} from './useUpdateNotification';
+import { resetUpdateNotifications, useUpdateNotification } from './useUpdateNotification';
 
 vi.mock('./useUpdateAvailable', () => ({ useUpdateAvailable: vi.fn() }));
 
@@ -28,7 +25,7 @@ const mockAvailable = (updateAvailable: boolean, version = '2.4.0') => {
 describe('useUpdateNotification', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useUpdateNotificationStore.setState({ notified: [] });
+    resetUpdateNotifications();
   });
 
   it('shows the snackbar once per version', () => {
