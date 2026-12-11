@@ -4,6 +4,7 @@ use super::*;
 fn only_active_stages_count_as_running() {
     assert!(!UpdateState::Idle.is_running());
     assert!(!UpdateState::Failed {
+        version: "2.4.0".into(),
         message: String::new(),
         retryable: true,
     }
@@ -45,6 +46,7 @@ fn serializes_active_states_with_phase_and_stage_tags() {
 #[test]
 fn serializes_failure_with_retryable_flag() {
     let json = serde_json::to_value(UpdateState::Failed {
+        version: "2.4.0".into(),
         message: "download failed".into(),
         retryable: true,
     })
@@ -53,6 +55,7 @@ fn serializes_failure_with_retryable_flag() {
         json,
         serde_json::json!({
             "phase": "failed",
+            "version": "2.4.0",
             "message": "download failed",
             "retryable": true,
         })

@@ -69,6 +69,8 @@ fn verdict(outcome: Option<&UpdateOutcome>, version: &str) -> Option<Verdict> {
 /// Shows the window until the update to `version` finishes. `client_exe` is the installed client.
 pub fn run(version: String, client_exe: PathBuf) {
     Builder::default()
+        // The UI reads OS metadata at import time, without it React never mounts.
+        .plugin(tauri_plugin_os::init())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)

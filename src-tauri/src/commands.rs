@@ -1725,9 +1725,10 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
 }
 
 /// Starts installing the latest release, its progress arrives as `update-state-changed` events.
+/// Failures are recorded against `version`, the release the user is looking at.
 #[tauri::command]
-pub fn start_update(handle: AppHandle) -> Result<(), Error> {
-    crate::updater::start(&handle)
+pub fn start_update(handle: AppHandle, version: String) -> Result<(), Error> {
+    crate::updater::start(&handle, version)
 }
 
 #[tauri::command]

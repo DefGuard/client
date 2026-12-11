@@ -121,7 +121,8 @@ export const getUpdateWindowStateQueryOptions = queryOptions({
 export const getUpdateCapabilityQueryOptions = queryOptions({
   queryKey: ['update-capability'] as const,
   queryFn: () => api.getUpdateCapability(),
-  staleTime: Infinity,
+  // policy changes unannounced, so always revalidate
+  staleTime: 0,
 });
 
 export const getProvisioningConfigQueryOptions = queryOptions({

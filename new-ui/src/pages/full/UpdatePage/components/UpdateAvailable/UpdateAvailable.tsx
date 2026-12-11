@@ -16,6 +16,7 @@ import {
 import type { NewAppVersionInfo } from '../../../../../shared/rust-api/types';
 import { ThemeSpacing } from '../../../../../shared/types';
 import { isPresent } from '../../../../../shared/utils/isPresent';
+import { isStaleFailure } from '../../utils/updateProgress';
 import { UpdateProgressRow } from '../UpdateProgressRow/UpdateProgressRow';
 
 type Props = {
@@ -43,7 +44,7 @@ export const UpdateAvailable = ({ info }: Props) => {
         </button>
       </p>
       {canInstallInPlace ? (
-        <InstallInPlace updateUrl={info.update_url} />
+        <InstallInPlace version={info.version} updateUrl={info.update_url} />
       ) : (
         <div className="actions">
           <Button
@@ -76,7 +77,12 @@ export const UpdateAvailable = ({ info }: Props) => {
 };
 
 // Its own component so progress events don't re-render the release notes.
-const InstallInPlace = ({ updateUrl }: { updateUrl: string }) => {
+type InstallInPlaceProps = {
+  version: string;
+  updateUrl: string;
+};
+
+const InstallInPlace = ({ version, updateUrl }: InstallInPlaceProps) => {
   const { data: state } = useQuery(getUpdateStateQueryOptions);
 
   const { mutate: startUpdate, isPending } = useMutation({
@@ -87,10 +93,14 @@ const InstallInPlace = ({ updateUrl }: { updateUrl: string }) => {
     },
   });
 
-  if (!isPresent(state) || state.phase === 'idle') {
+  if (!isPresent(state) || state.phase === 'idle' || isStaleFailure(state, version)) {
     return (
       <div className="actions">
-        <Button text="Update now" loading={isPending} onClick={() => startUpdate()} />
+        <Button
+          text="Update now"
+          loading={isPending}
+          onClick={() => startUpdate(version)}
+        />
       </div>
     );
   }
@@ -100,7 +110,7 @@ const InstallInPlace = ({ updateUrl }: { updateUrl: string }) => {
       <UpdateProgressRow
         state={state}
         onCancel={() => void api.cancelUpdate()}
-        onRetry={() => startUpdate()}
+        onRetry={() => startUpdate(version)}
         retrying={isPending}
       />
       {state.phase === 'failed' && !state.retryable && (

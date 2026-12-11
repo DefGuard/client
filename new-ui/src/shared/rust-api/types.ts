@@ -461,7 +461,7 @@ export type ActiveUpdateStage =
 export type UpdateState =
   | { phase: 'idle' }
   | ({ phase: 'active' } & ActiveUpdateStage)
-  | { phase: 'failed'; message: string; retryable: boolean };
+  | { phase: 'failed'; version: string; message: string; retryable: boolean };
 
 /** Mirrors `UpdateWindowState` in src-tauri/src/updater/windows/update_window.rs. */
 export type UpdateWindowState = 'in_progress' | 'failed';

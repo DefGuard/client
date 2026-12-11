@@ -28,3 +28,8 @@ export const progressValue = (state: ActiveUpdateState): number | null => {
 export const failureMessage = (state: FailedUpdateState): string => {
   return state.retryable ? 'Please try again.' : state.message;
 };
+
+// A newer release gets a fresh attempt.
+export const isStaleFailure = (state: UpdateState, version: string): boolean => {
+  return state.phase === 'failed' && state.version !== version;
+};

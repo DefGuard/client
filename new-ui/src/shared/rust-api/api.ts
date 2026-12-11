@@ -141,7 +141,8 @@ const getPlatformHeader = (): Promise<string> => invoke(TauriCommand.GetPlatform
 const getLatestAppVersion = (): Promise<NewAppVersionInfo> =>
   invoke(TauriCommand.GetLatestAppVersion);
 
-const startUpdate = (): Promise<void> => invoke(TauriCommand.StartUpdate);
+const startUpdate = (version: string): Promise<void> =>
+  invoke(TauriCommand.StartUpdate, { version });
 
 const cancelUpdate = (): Promise<void> => invoke(TauriCommand.CancelUpdate);
 

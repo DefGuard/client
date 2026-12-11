@@ -43,6 +43,7 @@ const variants: Variant[] = [
     title: 'Failed, retryable',
     state: {
       phase: 'failed',
+      version,
       message: 'download failed: error sending request',
       retryable: true,
     },
@@ -51,6 +52,7 @@ const variants: Variant[] = [
     title: 'Failed, final',
     state: {
       phase: 'failed',
+      version,
       message: 'installer signature rejected: signer certificate not found',
       retryable: false,
     },

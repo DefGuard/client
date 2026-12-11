@@ -54,6 +54,7 @@ const ActiveRow = ({ state, onCancel }: ActiveRowProps) => {
       <IconButton
         variant={IconButtonVariant.Small}
         icon="close"
+        label="Cancel update"
         disabled={!canCancel}
         onClick={onCancel}
       />
@@ -78,6 +79,7 @@ const FailedRow = ({ state, onRetry, retrying }: FailedRowProps) => {
         <IconButton
           variant={IconButtonVariant.Small}
           icon="refresh"
+          label="Retry update"
           disabled={retrying}
           onClick={onRetry}
         />

@@ -38,6 +38,8 @@ pub enum UpdateState {
     Idle,
     Active(ActiveStage),
     Failed {
+        /// The requested release, so this failure doesn't block a newer one.
+        version: String,
         message: String,
         retryable: bool,
     },
@@ -164,8 +166,8 @@ fn notify_failure(app: &AppHandle, message: &str) {
     }
 }
 
-/// Starts the update in the background, its progress arrives as `UpdateStateChanged` events.
-pub fn start(app: &AppHandle) -> Result<(), Error> {
+/// Progress arrives as `UpdateStateChanged` events.
+pub fn start(app: &AppHandle, version: String) -> Result<(), Error> {
     let updater = app.state::<Updater>();
     let token = {
         let mut state = lock(&updater.state);
@@ -194,7 +196,14 @@ pub fn start(app: &AppHandle) -> Result<(), Error> {
         if let Err(UpdateFailure { message, retryable }) = result {
             error!("Update failed: {message}");
             notify_failure(&app, &message);
-            set_state(&app, UpdateState::Failed { message, retryable });
+            set_state(
+                &app,
+                UpdateState::Failed {
+                    version,
+                    message,
+                    retryable,
+                },
+            );
         }
     });
     Ok(())
