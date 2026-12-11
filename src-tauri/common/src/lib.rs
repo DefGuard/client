@@ -1,4 +1,5 @@
 pub mod release;
+pub mod tls;
 
 use std::{
     env,
