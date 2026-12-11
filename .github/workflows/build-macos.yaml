@@ -137,3 +137,13 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/release-macos.yaml
     secrets: inherit
+
+  rebuild-nightly-index:
+    needs: build-macos-dmg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rebuild nightly index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run nightly.yaml -R "${GITHUB_REPOSITORY}" --ref "${DEFAULT_BRANCH}" -f index_only=true

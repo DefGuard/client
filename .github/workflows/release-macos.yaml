@@ -184,3 +184,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Upload DMG to nightly bucket
+        if: github.ref == 'refs/heads/dev'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_NIGHTLY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_KEY_NIGHTLY }}
+          AWS_DEFAULT_REGION: eu-central-1
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
+          aws s3 cp --acl public-read src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg \
+            "s3://nightly.defguard.net/defguard-client/dev/defguard-client-universal-$(git rev-parse --short HEAD).dmg"
