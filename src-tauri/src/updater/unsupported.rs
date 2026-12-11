@@ -8,6 +8,7 @@ pub(super) async fn run(_app: &AppHandle) -> Result<(), UpdateFailure> {
     Err(UpdateFailure {
         message: "Automatic updates are not supported in this build".into(),
         retryable: false,
+        version: None,
     })
 }
 

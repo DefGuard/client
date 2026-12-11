@@ -50,10 +50,12 @@ fn failure_for(status: &Status) -> UpdateFailure {
                 | Code::DeadlineExceeded
                 | Code::Aborted
         ),
+        version: None,
     }
 }
 
 pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
+    let mut picked: Option<String> = None;
     let mut stream = DAEMON_CLIENT
         .clone()
         .start_update(())
@@ -63,8 +65,11 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     while let Some(progress) = stream
         .message()
         .await
-        .map_err(|status| failure_for(&status))?
+        .map_err(|status| failure_for(&status).for_release(picked.as_deref()))?
     {
+        if !progress.version.is_empty() {
+            picked = Some(progress.version.clone());
+        }
         let stage = stage_for(&progress);
         set_stage(app, stage.clone());
         if let ActiveStage::Installing { version } = stage {
@@ -80,6 +85,7 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     Err(UpdateFailure {
         message: "The Defguard service stopped the update unexpectedly.".into(),
         retryable: true,
+        version: picked,
     })
 }
 

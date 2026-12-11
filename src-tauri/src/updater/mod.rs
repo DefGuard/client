@@ -66,6 +66,19 @@ pub enum ActiveStage {
 pub struct UpdateFailure {
     pub message: String,
     pub retryable: bool,
+    /// The release the platform picked, `None` if it failed before picking one.
+    pub version: Option<String>,
+}
+
+#[cfg(any(windows, all(target_os = "macos", feature = "macos_installer")))]
+impl UpdateFailure {
+    #[must_use]
+    fn for_release(mut self, version: Option<&str>) -> Self {
+        if self.version.is_none() {
+            self.version = version.map(str::to_owned);
+        }
+        self
+    }
 }
 
 impl UpdateState {
@@ -193,13 +206,19 @@ pub fn start(app: &AppHandle, version: String) -> Result<(), Error> {
             }
         };
         *lock(&app.state::<Updater>().cancel) = None;
-        if let Err(UpdateFailure { message, retryable }) = result {
+        if let Err(UpdateFailure {
+            message,
+            retryable,
+            version: picked,
+        }) = result
+        {
             error!("Update failed: {message}");
             notify_failure(&app, &message);
             set_state(
                 &app,
                 UpdateState::Failed {
-                    version,
+                    // the shown release only stands in when none was picked
+                    version: picked.unwrap_or(version),
                     message,
                     retryable,
                 },

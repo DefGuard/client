@@ -289,11 +289,19 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
 
       listen<UpdateState>(TauriEvent.UpdateStateChanged, (event) => {
         queryClient.setQueryData(getUpdateStateQueryOptions.queryKey, event.payload);
+        const failure = event.payload.phase === 'failed' ? event.payload : null;
+        // the service may have picked a release this window hasn't heard of yet
         if (
-          event.payload.phase === 'failed' &&
-          getCurrentWindow().label === WindowId.FullView
+          failure &&
+          failure.version !==
+            queryClient.getQueryData(getLatestAppVersionQueryOptions.queryKey)?.version
         ) {
-          Snackbar.error(`Couldn't install the update: ${event.payload.message}`);
+          void queryClient.invalidateQueries({
+            queryKey: getLatestAppVersionQueryOptions.queryKey,
+          });
+        }
+        if (failure && getCurrentWindow().label === WindowId.FullView) {
+          Snackbar.error(`Couldn't install the update: ${failure.message}`);
         }
       }),
 

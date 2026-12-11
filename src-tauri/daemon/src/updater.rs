@@ -242,6 +242,8 @@ async fn prepare_and_launch(
     }
     let version = latest.to_string();
     info!("Updating from {current} to {version}");
+    // Lets the client tie a failure before the download starts to this release.
+    send_progress(tx, UpdateStage::Checking, &version, 0, None).await?;
 
     let dir = UpdatesDir::recreate()?;
 

@@ -67,3 +67,25 @@ fn serializes_idle_with_only_a_phase() {
     let json = serde_json::to_value(UpdateState::Idle).unwrap();
     assert_eq!(json, serde_json::json!({ "phase": "idle" }));
 }
+
+#[cfg(any(windows, all(target_os = "macos", feature = "macos_installer")))]
+#[test]
+fn failures_keep_the_release_the_platform_picked() {
+    let failure = |version: Option<&str>| UpdateFailure {
+        message: String::new(),
+        retryable: false,
+        version: version.map(str::to_owned),
+    };
+    assert_eq!(
+        failure(None).for_release(Some("2.4.1")).version.as_deref(),
+        Some("2.4.1")
+    );
+    assert_eq!(
+        failure(Some("2.4.1"))
+            .for_release(Some("2.4.0"))
+            .version
+            .as_deref(),
+        Some("2.4.1")
+    );
+    assert_eq!(failure(None).for_release(None).version, None);
+}

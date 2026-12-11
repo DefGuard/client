@@ -17,6 +17,7 @@ fn fatal(message: impl Into<String>) -> UpdateFailure {
     UpdateFailure {
         message: message.into(),
         retryable: false,
+        version: None,
     }
 }
 
@@ -24,6 +25,7 @@ fn transient(err: impl ToString) -> UpdateFailure {
     UpdateFailure {
         message: err.to_string(),
         retryable: true,
+        version: None,
     }
 }
 
@@ -34,6 +36,7 @@ fn plugin_failure(err: tauri_plugin_updater::Error) -> UpdateFailure {
     UpdateFailure {
         retryable: matches!(err, Error::Network(_) | Error::Reqwest(_) | Error::Io(_)),
         message: err.to_string(),
+        version: None,
     }
 }
 
@@ -49,7 +52,13 @@ pub(super) async fn run(app: &AppHandle) -> Result<(), UpdateFailure> {
     let latest = get_latest_app_version(app.clone())
         .await
         .map_err(transient)?;
-    let endpoint = manifest_url(&latest.version)?;
+    install(app, &latest.version)
+        .await
+        .map_err(|failure| failure.for_release(Some(&latest.version)))
+}
+
+async fn install(app: &AppHandle, version: &str) -> Result<(), UpdateFailure> {
+    let endpoint = manifest_url(version)?;
     let update = app
         .updater_builder()
         .endpoints(vec![endpoint])
