@@ -17,6 +17,7 @@ semver.workspace = true
 rcgen = "0.14"
 tokio = { workspace = true, features = ["macros", "io-util"] }
 tokio-rustls = "0.26"
+tokio-tungstenite.workspace = true
 
 [build-dependencies]
 vergen-git2.workspace = true

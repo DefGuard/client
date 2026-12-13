@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use defguard_client_common::tls::websocket_client_config;
 use defguard_client_proto::defguard::{
     client_types::{
         mfa_flow_start_response,
@@ -31,9 +32,9 @@ use tokio::{
     time::{sleep, Instant},
 };
 use tokio_tungstenite::{
-    connect_async,
+    connect_async_tls_with_config,
     tungstenite::{Error as WsError, Message},
-    MaybeTlsStream, WebSocketStream,
+    Connector, MaybeTlsStream, WebSocketStream,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -772,18 +773,22 @@ pub async fn connect_mobile_approve(
     ws_url: &str,
     cancel: CancellationToken,
 ) -> Result<MfaFinishResponse, MfaError> {
-    let (ws_stream, _response) =
-        connect_async(ws_url)
-            .await
-            .map_err(|err| MfaError::NetworkError {
-                // Avoid logging the URL: it contains the MFA token.
-                message: match &err {
-                    WsError::Io(io_err) => {
-                        format!("Failed to connect to Edge ({})", io_err.kind())
-                    }
-                    _ => "Failed to connect to Edge".to_string(),
-                },
-            })?;
+    let (ws_stream, _response) = connect_async_tls_with_config(
+        ws_url,
+        None,
+        false,
+        Some(Connector::Rustls(websocket_client_config())),
+    )
+    .await
+    .map_err(|err| MfaError::NetworkError {
+        // Avoid logging the URL: it contains the MFA token.
+        message: match &err {
+            WsError::Io(io_err) => {
+                format!("Failed to connect to Edge ({})", io_err.kind())
+            }
+            _ => "Failed to connect to Edge".to_string(),
+        },
+    })?;
 
     wait_for_mfa_outcome(contract, ws_stream, cancel).await
 }

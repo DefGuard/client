@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use defguard_client_common::tls::websocket_client_config;
 use defguard_client_core::{
     proxy::{construct_platform_header, post_with_headers},
     version::{CLIENT_PLATFORM_HEADER, CLIENT_VERSION_HEADER, PKG_VERSION},
@@ -12,12 +13,13 @@ use tokio::{
     time::{sleep, sleep_until, Instant},
 };
 use tokio_tungstenite::{
-    connect_async,
+    connect_async_tls_with_config,
     tungstenite::{
         client::IntoClientRequest,
         http::{header::AUTHORIZATION, HeaderValue},
         Error as WsError, Message,
     },
+    Connector,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -194,7 +196,14 @@ async fn wait_once(
         headers.insert(CLIENT_PLATFORM_HEADER, platform);
     }
 
-    let (socket, _response) = connect_async(request).await.map_err(connect_error)?;
+    let (socket, _response) = connect_async_tls_with_config(
+        request,
+        None,
+        false,
+        Some(Connector::Rustls(websocket_client_config())),
+    )
+    .await
+    .map_err(connect_error)?;
     *connected = true;
     let (mut write, mut read) = socket.split();
 

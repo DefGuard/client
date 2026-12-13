@@ -10,6 +10,7 @@ version.workspace = true
 
 [dependencies]
 base64.workspace = true
+defguard-client-common = { path = "../../common" }
 defguard-client-core = { path = "../../core" }
 futures-util.workspace = true
 log.workspace = true

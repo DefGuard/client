@@ -24,6 +24,13 @@ pub fn client_config() -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
+#[must_use]
+pub fn websocket_client_config() -> Arc<ClientConfig> {
+    let mut config = (*client_config()).clone();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Arc::new(config)
+}
+
 pub fn http_client_builder() -> reqwest::ClientBuilder {
     http_client_builder_with_config(client_config())
 }

@@ -1671,6 +1671,7 @@ dependencies = [
  "semver",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "vergen-git2",
 ]
 
@@ -1789,6 +1790,7 @@ name = "defguard-client-device-verification"
 version = "2.3.0"
 dependencies = [
  "base64 0.23.1",
+ "defguard-client-common",
  "defguard-client-core",
  "futures-util",
  "log",
@@ -8172,9 +8174,11 @@ checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
 dependencies = [
  "futures-util",
  "log",
- "native-tls",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
- "tokio-native-tls",
+ "tokio-rustls",
  "tungstenite",
 ]
 
@@ -8551,8 +8555,9 @@ dependencies = [
  "http",
  "httparse",
  "log",
- "native-tls",
  "rand 0.10.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
 ]
