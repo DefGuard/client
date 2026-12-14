@@ -35,6 +35,7 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     http_client_builder_with_config(client_config())
 }
 
+#[allow(clippy::disallowed_methods)]
 fn http_client_builder_with_config(config: Arc<ClientConfig>) -> reqwest::ClientBuilder {
     reqwest::Client::builder().tls_backend_preconfigured((*config).clone())
 }

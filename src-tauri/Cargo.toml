@@ -137,6 +137,7 @@ tauri-build = { version = "2.8", features = [] }
 vergen-git2.workspace = true
 
 [workspace.lints.clippy]
+disallowed_methods = "deny"
 uninlined_format_args = "deny"
 manual_let_else = "warn"
 redundant_closure = "warn"
