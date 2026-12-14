@@ -230,6 +230,7 @@ async fn prepare_and_launch(
     send_progress(tx, UpdateStage::Checking, "", 0, None).await?;
     let arch = msi_arch()?;
     let client = defguard_client_common::tls::http_client_builder()
+        .map_err(|err| UpdateError::Check(err.to_string()))?
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
         .build()

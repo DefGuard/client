@@ -100,3 +100,124 @@ fn saved_config_is_owner_only() {
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn test_poll_retries_client_initialization_without_completing() {
+    const CHILD: &str = "DEFGUARD_TEST_NO_CA_POLL";
+    if std::env::var_os(CHILD).is_some() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tracing_subscriber::{layer::SubscriberExt, Layer};
+
+        struct ErrorCounter(Arc<AtomicUsize>);
+        impl<S: tracing::Subscriber> Layer<S> for ErrorCounter {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                if *event.metadata().level() == tracing::Level::ERROR {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        let errors = Arc::new(AtomicUsize::new(0));
+        let subscriber = tracing_subscriber::registry().with(ErrorCounter(errors.clone()));
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            tokio::time::pause();
+            let mut config = CliConfig {
+                token: Some("token".into()),
+                instance_info: InstanceInfo { proxy_url: "https://localhost".into(), ..Default::default() },
+                ..Default::default()
+            };
+            let initial_config = serde_json::to_value(&config).unwrap();
+            {
+                let poll = poll_config(&mut config);
+                tokio::pin!(poll);
+                tokio::select! { biased; () = &mut poll => panic!("polling signaled a configuration change"), () = tokio::task::yield_now() => {} }
+                tokio::time::advance(std::time::Duration::from_millis(1)).await;
+                tokio::select! { biased; () = &mut poll => panic!("polling signaled a configuration change"), () = tokio::task::yield_now() => {} }
+                assert_eq!(errors.load(Ordering::SeqCst), 1);
+                tokio::time::advance(INTERVAL_SECONDS).await;
+                tokio::select! { biased; () = &mut poll => panic!("polling signaled a configuration change"), () = tokio::task::yield_now() => {} }
+                assert!(errors.load(Ordering::SeqCst) >= 2);
+            }
+            assert_eq!(serde_json::to_value(&config).unwrap(), initial_config);
+        });
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let ca_file = dir.path().join("empty.pem");
+    std::fs::write(&ca_file, "").unwrap();
+    let ca_dir = dir.path().join("certs");
+    std::fs::create_dir(&ca_dir).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::test_poll_retries_client_initialization_without_completing",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("SSL_CERT_FILE", ca_file)
+        .env("SSL_CERT_DIR", ca_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "subprocess failed: {} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn test_enrollment_without_ca_roots_returns_error() {
+    const CHILD: &str = "DEFGUARD_TEST_NO_CA_ROOTS";
+    if std::env::var_os(CHILD).is_some() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let error = runtime
+            .block_on(enroll(
+                &Url::parse("https://localhost").unwrap(),
+                "dummy".into(),
+            ))
+            .unwrap_err();
+        assert!(matches!(error, CliError::Tls(_)));
+        assert!(error
+            .to_string()
+            .contains("No CA certificates were loaded from the system"));
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let ca_file = dir.path().join("empty.pem");
+    std::fs::write(&ca_file, "").unwrap();
+    let ca_dir = dir.path().join("certs");
+    std::fs::create_dir(&ca_dir).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::test_enrollment_without_ca_roots_returns_error",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("SSL_CERT_FILE", ca_file)
+        .env("SSL_CERT_DIR", ca_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "subprocess failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

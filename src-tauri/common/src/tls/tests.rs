@@ -67,7 +67,7 @@ mod group_order {
 
     #[test]
     fn test_key_exchange_groups_prefer_hybrid_then_classical() {
-        let config = client_config();
+        let config = client_config().expect("platform TLS configuration");
         let groups: Vec<_> = config
             .crypto_provider()
             .kx_groups
@@ -121,7 +121,8 @@ mod handshake_tests {
                 .unwrap();
             group
         });
-        let config = super::client_config_with_extra_roots(super::client_config(), vec![ca_cert]);
+        let config =
+            super::client_config_with_extra_roots(super::client_config().unwrap(), vec![ca_cert]);
         let client = super::http_client_builder_with_config(config)
             .no_proxy()
             .timeout(std::time::Duration::from_secs(10))
@@ -180,7 +181,7 @@ mod websocket_tests {
                 group
             });
             let config = super::client_config_with_extra_roots(
-                super::websocket_client_config(),
+                super::websocket_client_config().unwrap(),
                 vec![ca_cert],
             );
             let (_socket, _) = connect_async_tls_with_config(

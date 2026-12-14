@@ -29,6 +29,9 @@ tonic-prost.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 # Dummy feature to let tauri build the release.
 [features]
 custom-protocol = []
