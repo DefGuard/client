@@ -34,6 +34,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_with = "3.23"
 sqlx = { version = "0.9", features = ["chrono", "json", "runtime-tokio", "sqlite", "uuid", "macros"] }
+static_vcruntime = "3.0"
 struct-patch = "0.14"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
