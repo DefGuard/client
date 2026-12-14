@@ -53,6 +53,7 @@ async fn mock_registration(
         cookie: "defguard_proxy=test-cookie".into(),
         proxy_url: proxy.uri().parse().unwrap(),
         client: defguard_client_common::tls::http_client_builder()
+            .unwrap()
             .build()
             .expect("HTTP client should build"),
     };

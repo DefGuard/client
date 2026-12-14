@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
+pub use rustls::Error as TlsError;
 use rustls::{crypto::aws_lc_rs, ClientConfig};
 
-#[must_use]
-pub fn client_config() -> Arc<ClientConfig> {
+pub fn client_config() -> Result<Arc<ClientConfig>, rustls::Error> {
     let mut provider = aws_lc_rs::default_provider();
     provider.kx_groups = vec![
         aws_lc_rs::kx_group::X25519MLKEM768,
@@ -12,27 +12,24 @@ pub fn client_config() -> Arc<ClientConfig> {
         aws_lc_rs::kx_group::SECP384R1,
     ];
     let provider = Arc::new(provider);
-    let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
-        .expect("platform certificate verifier should initialize");
+    let verifier = rustls_platform_verifier::Verifier::new(provider.clone())?;
     let mut config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("supported TLS protocol versions")
+        .with_safe_default_protocol_versions()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Arc::new(config)
+    Ok(Arc::new(config))
 }
 
-#[must_use]
-pub fn websocket_client_config() -> Arc<ClientConfig> {
-    let mut config = (*client_config()).clone();
+pub fn websocket_client_config() -> Result<Arc<ClientConfig>, rustls::Error> {
+    let mut config = (*client_config()?).clone();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Arc::new(config)
+    Ok(Arc::new(config))
 }
 
-pub fn http_client_builder() -> reqwest::ClientBuilder {
-    http_client_builder_with_config(client_config())
+pub fn http_client_builder() -> Result<reqwest::ClientBuilder, rustls::Error> {
+    Ok(http_client_builder_with_config(client_config()?))
 }
 
 #[allow(clippy::disallowed_methods)]

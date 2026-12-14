@@ -333,14 +333,16 @@ pub async fn mfa_start(
                 method: first_method as i32,
                 posture_data: request.posture_data,
             };
-            let response: ClientMfaStartResponse =
-                send_mfa_start(http_client().post(url).json(&request), first_method as i32)
-                    .await?
-                    .json()
-                    .await
-                    .map_err(|e| MfaError::Other {
-                        message: format!("Invalid MFA start response: {e}"),
-                    })?;
+            let response: ClientMfaStartResponse = send_mfa_start(
+                mfa_http_client()?.post(url).json(&request),
+                first_method as i32,
+            )
+            .await?
+            .json()
+            .await
+            .map_err(|e| MfaError::Other {
+                message: format!("Invalid MFA start response: {e}"),
+            })?;
             if response.token.is_empty() {
                 return Err(MfaError::Other {
                     message: "MFA start response did not include a token".into(),
@@ -483,13 +485,16 @@ async fn send_mfa_flow_start(
     request: &MfaFlowStartRequest,
     first_method: i32,
 ) -> Result<MfaFlowStartResponse, MfaError> {
-    send_mfa_start(http_client().post(url.clone()).json(request), first_method)
-        .await?
-        .json()
-        .await
-        .map_err(|error| MfaError::Other {
-            message: format!("Invalid MFA flow start response: {error}"),
-        })
+    send_mfa_start(
+        mfa_http_client()?.post(url.clone()).json(request),
+        first_method,
+    )
+    .await?
+    .json()
+    .await
+    .map_err(|error| MfaError::Other {
+        message: format!("Invalid MFA flow start response: {error}"),
+    })
 }
 
 fn rejection_message(rejection: &MfaStepRejection, selected_method: Option<i32>) -> String {
@@ -528,7 +533,7 @@ pub async fn mfa_step_start(
         method: method as i32,
     };
     let url = route_url(&proxy_url, MfaContract::MultiStep, MfaRoute::StepStart)?;
-    let mut builder = http_client().post(url).json(&request);
+    let mut builder = mfa_http_client()?.post(url).json(&request);
     for (key, value) in standard_headers() {
         builder = builder.header(key, value);
     }
@@ -651,7 +656,7 @@ pub async fn mfa_finish(
 ) -> Result<MfaFinishResponse, MfaError> {
     let url = route_url(&proxy_url, contract, MfaRoute::Finish)?;
     let body = finish_request_body(contract, request)?;
-    let mut builder = http_client().post(url).json(&body);
+    let mut builder = mfa_http_client()?.post(url).json(&body);
     for (key, value) in standard_headers() {
         builder = builder.header(key, value);
     }
@@ -689,7 +694,7 @@ pub async fn poll_openid_mfa(
     step_attempt_id: Option<String>,
     cancel: CancellationToken,
 ) -> Result<MfaFinishResponse, MfaError> {
-    let client = http_client();
+    let client = mfa_http_client()?;
     let url = route_url(&proxy_url, contract, MfaRoute::Finish)?;
     let body = finish_request_body(
         contract,
@@ -777,7 +782,11 @@ pub async fn connect_mobile_approve(
         ws_url,
         None,
         false,
-        Some(Connector::Rustls(websocket_client_config())),
+        Some(Connector::Rustls(websocket_client_config().map_err(
+            |err| MfaError::NetworkError {
+                message: format!("Failed to initialize TLS for Edge: {err}"),
+            },
+        )?)),
     )
     .await
     .map_err(|err| MfaError::NetworkError {
@@ -945,3 +954,9 @@ async fn wait_for_mfa_outcome(
 #[cfg(test)]
 #[allow(deprecated)]
 mod tests;
+
+fn mfa_http_client() -> Result<&'static reqwest::Client, MfaError> {
+    http_client().map_err(|err| MfaError::NetworkError {
+        message: format!("Failed to initialize HTTP client: {err}"),
+    })
+}

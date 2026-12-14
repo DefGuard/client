@@ -1696,8 +1696,9 @@ pub async fn get_latest_app_version(handle: AppHandle) -> Result<AppVersionInfo,
     );
 
     let client = defguard_client_common::tls::http_client_builder()
+        .map_err(|err| Error::CommandError(err.to_string()))?
         .build()
-        .expect("HTTP client should build");
+        .map_err(|err| Error::CommandError(err.to_string()))?;
     let res = client
         .post(UPDATE_CHECK_URL)
         .json(&request_data)

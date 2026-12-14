@@ -158,6 +158,8 @@ enum CliError {
     MissingData,
     #[error(transparent)]
     Reqwest(#[from] reqwest::Error),
+    #[error("Failed to initialize TLS: {0}")]
+    Tls(#[from] common::tls::TlsError),
     #[error("Expected to receive 1 device config, found {0}")]
     TooManyDevices(usize),
     #[error(transparent)]
@@ -317,7 +319,7 @@ struct ApiError {
 /// Enroll device.
 async fn enroll(base_url: &Url, token: String) -> Result<CliConfig, CliError> {
     debug!("Starting enrollment through Defguard Proxy at {base_url}.");
-    let client = common::tls::http_client_builder()
+    let client = common::tls::http_client_builder()?
         .cookie_store(true)
         .build()?;
     let mut url = base_url.clone();
@@ -464,19 +466,9 @@ async fn poll_config(config: &mut CliConfig) {
     let Some(token) = config.clone().token else {
         debug!(
             "No polling token found in the CLI configuration. Make sure you are using the latest \
-            Defguard version. Exiting."
+            Defguard version. Polling disabled."
         );
-        return;
-    };
-    let client = match common::tls::http_client_builder()
-        .cookie_store(true)
-        .build()
-    {
-        Ok(client) => client,
-        Err(err) => {
-            error!("Failed to create a new HTTP client for config polling: {err}");
-            return;
-        }
+        return std::future::pending().await;
     };
     let mut url = match Url::parse(&config.instance_info.proxy_url) {
         Ok(url) => url,
@@ -485,14 +477,23 @@ async fn poll_config(config: &mut CliConfig) {
                 "Failed to parse proxy URL ({}) for config polling: {err}",
                 &config.instance_info.proxy_url
             );
-            return;
+            return std::future::pending().await;
         }
     };
     url.set_path("/api/v1/poll");
     debug!("Config polling setup done, starting the polling loop.");
     let mut interval = interval(INTERVAL_SECONDS);
-    loop {
+    let client = loop {
         interval.tick().await;
+        let client = common::tls::http_client_builder()
+            .map_err(CliError::from)
+            .and_then(|builder| builder.cookie_store(true).build().map_err(CliError::from));
+        match client {
+            Ok(client) => break client,
+            Err(err) => error!("Failed to create a new HTTP client for config polling: {err}"),
+        }
+    };
+    loop {
         debug!("Polling network configuration from proxy.");
         match fetch_config(&client, url.clone(), token.clone()).await {
             Ok(device_config) => {
@@ -522,6 +523,7 @@ async fn poll_config(config: &mut CliConfig) {
                 warn!("Failed to fetch configuration from proxy ({url}): {err}");
             }
         }
+        interval.tick().await;
     }
 }
 

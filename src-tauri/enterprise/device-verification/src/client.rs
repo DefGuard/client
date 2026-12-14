@@ -200,7 +200,11 @@ async fn wait_once(
         request,
         None,
         false,
-        Some(Connector::Rustls(websocket_client_config())),
+        Some(Connector::Rustls(websocket_client_config().map_err(
+            |err| Error::Network {
+                message: format!("Failed to initialize TLS for Edge: {err}"),
+            },
+        )?)),
     )
     .await
     .map_err(connect_error)?;
