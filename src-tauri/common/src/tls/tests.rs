@@ -66,7 +66,7 @@ mod group_order {
     use rustls::NamedGroup;
 
     #[test]
-    fn key_exchange_groups_prefer_hybrid_then_classical() {
+    fn test_key_exchange_groups_prefer_hybrid_then_classical() {
         let config = client_config();
         let groups: Vec<_> = config
             .crypto_provider()
@@ -137,12 +137,12 @@ mod handshake_tests {
     }
 
     #[tokio::test]
-    async fn reqwest_prefers_hybrid() {
+    async fn test_reqwest_prefers_hybrid() {
         assert_eq!(handshake(false).await, NamedGroup::X25519MLKEM768);
     }
 
     #[tokio::test]
-    async fn reqwest_falls_back_to_x25519() {
+    async fn test_reqwest_falls_back_to_x25519() {
         assert_eq!(handshake(true).await, NamedGroup::X25519);
     }
 }
@@ -198,12 +198,12 @@ mod websocket_tests {
     }
 
     #[tokio::test]
-    async fn websocket_prefers_hybrid() {
+    async fn test_websocket_prefers_hybrid() {
         assert_eq!(handshake(false).await, NamedGroup::X25519MLKEM768);
     }
 
     #[tokio::test]
-    async fn websocket_falls_back_to_x25519() {
+    async fn test_websocket_falls_back_to_x25519() {
         assert_eq!(handshake(true).await, NamedGroup::X25519);
     }
 }
