@@ -12,7 +12,7 @@ use std::{
 use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
 use clap::{builder::FalseyValueParser, command, value_parser, Arg, Command};
-use common::{dns_borrow, find_free_tcp_port, get_interface_name};
+use common::{dns_borrow, find_free_tcp_port, get_interface_name, tls::http_client_builder};
 use defguard_client_proto::conversions::normalize_allowed_ips;
 #[cfg(not(target_os = "macos"))]
 use defguard_wireguard_rs::Kernel;
@@ -320,9 +320,7 @@ struct ApiError {
 /// Enroll device.
 async fn enroll(base_url: &Url, token: String) -> Result<CliConfig, CliError> {
     debug!("Starting enrollment through Defguard Proxy at {base_url}.");
-    let client = common::tls::http_client_builder()?
-        .cookie_store(true)
-        .build()?;
+    let client = http_client_builder()?.cookie_store(true).build()?;
     let mut url = base_url.clone();
     url.set_path("/api/v1/enrollment/start");
     let result = client
@@ -484,9 +482,10 @@ async fn poll_config(config: &mut CliConfig) {
     url.set_path("/api/v1/poll");
     debug!("Config polling setup done, starting the polling loop.");
     let mut interval = interval(INTERVAL_SECONDS);
+    // Retry initialization without signaling a configuration change to the VPN loop.
     let client = loop {
         interval.tick().await;
-        let client = common::tls::http_client_builder()
+        let client = http_client_builder()
             .map_err(CliError::from)
             .and_then(|builder| builder.cookie_store(true).build().map_err(CliError::from));
         match client {
