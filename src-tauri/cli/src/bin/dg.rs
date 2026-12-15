@@ -458,17 +458,15 @@ async fn fetch_config(client: &Client, url: Url, token: String) -> Result<Device
     Ok(device_config)
 }
 
-/// Poll configuration from Defguard proxy in regular intervals.
-/// The VPN loop treats completion as a configuration change and resets the tunnel.
-/// If polling cannot start, stay pending so the tunnel is not reset.
-async fn poll_config(config: &mut CliConfig) {
+/// Poll configuration from Defguard proxy until it changes or polling is disabled.
+async fn poll_config(config: &CliConfig) -> Option<DeviceConfig> {
     debug!("Starting the configuration polling task.");
     let Some(token) = config.clone().token else {
         debug!(
             "No polling token found in the CLI configuration. Make sure you are using the latest \
             Defguard version. Polling disabled."
         );
-        return std::future::pending().await;
+        return None;
     };
     let mut url = match Url::parse(&config.instance_info.proxy_url) {
         Ok(url) => url,
@@ -477,7 +475,7 @@ async fn poll_config(config: &mut CliConfig) {
                 "Failed to parse proxy URL ({}) for config polling: {err}",
                 &config.instance_info.proxy_url
             );
-            return std::future::pending().await;
+            return None;
         }
     };
     url.set_path("/api/v1/poll");
@@ -505,9 +503,7 @@ async fn poll_config(config: &mut CliConfig) {
                         redact_device_config(&config.device_config),
                         redact_device_config(&device_config),
                     );
-                    config.device_config = device_config;
-                    debug!("New configuration has been successfully applied.");
-                    break;
+                    return Some(device_config);
                 }
                 debug!("Network configuration has not changed. Continuing.");
             }
@@ -732,9 +728,10 @@ async fn main() -> ExitCode {
                     perpetuum = false;
                     trigger.notified().await;
                 },
-                () = poll_config(&mut config), if config.token.is_some() => {
+                Some(device_config) = poll_config(&config), if config.token.is_some() => {
                     info!("Location configuration has changed, re-configuring and resetting the \
                         connection.");
+                    config.device_config = device_config;
                     if let Err(err) = config.save(&config_path) {
                         warn!("Failed to save the updated configuration: {err}");
                     }
