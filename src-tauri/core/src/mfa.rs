@@ -92,6 +92,12 @@ pub enum MfaError {
     Other { message: String },
 }
 
+fn mfa_http_client() -> Result<&'static reqwest::Client, MfaError> {
+    http_client().map_err(|err| MfaError::NetworkError {
+        message: format!("Failed to initialize HTTP client: {err}"),
+    })
+}
+
 pub struct MfaStartRequest {
     pub location_id: i64,
     pub pubkey: String,
@@ -954,9 +960,3 @@ async fn wait_for_mfa_outcome(
 #[cfg(test)]
 #[allow(deprecated)]
 mod tests;
-
-fn mfa_http_client() -> Result<&'static reqwest::Client, MfaError> {
-    http_client().map_err(|err| MfaError::NetworkError {
-        message: format!("Failed to initialize HTTP client: {err}"),
-    })
-}
