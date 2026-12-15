@@ -152,9 +152,11 @@ in
       # cargo re-runs the build script and refreshes OUT_DIR to the current
       # path.  libtauri*.rlib in deps/ is untouched.
       rm -rf src-tauri/target/release/build/tauri-*
-      find src-tauri/target/release/.fingerprint \
-        -maxdepth 1 -type d \( -name 'tauri-*' -o -name 'tauri_*' \) \
-        -exec rm -f '{}/build-script-run' \;
+      if [ -d src-tauri/target/release/.fingerprint ]; then
+        find src-tauri/target/release/.fingerprint \
+          -maxdepth 1 -type d \( -name 'tauri-*' -o -name 'tauri_*' \) \
+          -exec rm -f '{}/build-script-run' \;
+      fi
     '';
 
     buildPhase = ''

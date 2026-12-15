@@ -33,17 +33,19 @@
       # Plain nixpkgs — used for packages and checks.
       pkgs = import nixpkgs {inherit system;};
 
-      # nixpkgs with rust-overlay — only needed for the dev shell, which uses
-      # pkgs.rust-bin to get a customised Rust toolchain.
+      # Use the rust-overlay toolchain for package builds and the dev shell.
       devPkgs = import nixpkgs {
         inherit system;
         overlays = [rust-overlay.overlays.default];
       };
 
-      craneLib = crane.mkLib pkgs;
+      rustToolchain = devPkgs.rust-bin.stable.latest.default;
+      craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
 
       defguard-client = pkgs.callPackage ./nix/package.nix {
         inherit pkgs craneLib;
+        cargo = rustToolchain;
+        rustc = rustToolchain;
       };
     in {
       devShells.default = import ./nix/shell.nix {
@@ -75,6 +77,9 @@
       formatter = pkgs.alejandra;
     })
     // {
-      nixosModules.default = import ./nix/nixos-module.nix {mkCraneLib = crane.mkLib;};
+      nixosModules.default = import ./nix/nixos-module.nix {
+        mkCraneLib = crane.mkLib;
+        rustOverlay = rust-overlay.overlays.default;
+      };
     };
 }
