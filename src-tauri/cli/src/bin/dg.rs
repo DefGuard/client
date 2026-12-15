@@ -459,7 +459,8 @@ async fn fetch_config(client: &Client, url: Url, token: String) -> Result<Device
 }
 
 /// Poll configuration from Defguard proxy in regular intervals.
-/// Exit when `DeviceConfig` differs from the current one.
+/// The VPN loop treats completion as a configuration change and resets the tunnel.
+/// If polling cannot start, stay pending so the tunnel is not reset.
 async fn poll_config(config: &mut CliConfig) {
     debug!("Starting the configuration polling task.");
     let Some(token) = config.clone().token else {
