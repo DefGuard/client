@@ -3,6 +3,7 @@ use std::{
     fs::{create_dir_all, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
     str::FromStr,
     sync::Arc,
     time::Duration,
@@ -543,7 +544,7 @@ async fn wait_for_hangup() {
 
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     // Define command line arguments.
     let config_opt = Arg::new("config")
         .help("Configuration file path")
@@ -632,7 +633,7 @@ async fn main() {
                 if !path.exists() {
                     if let Err(err) = create_dir_all(&path) {
                         error!("Failed to create default configuration path: {err}");
-                        return;
+                        return ExitCode::SUCCESS;
                     }
                 }
                 path.push("config.json");
@@ -642,7 +643,7 @@ async fn main() {
                     "Default configuration path is not available on this platform. Please, \
                     specify it explicitly."
                 );
-                return;
+                return ExitCode::SUCCESS;
             }
         }
     };
@@ -662,13 +663,13 @@ async fn main() {
             Ok(cfg) => cfg,
             Err(err) => {
                 error!("Enrollment process failed with error: {err}");
-                return;
+                return ExitCode::FAILURE;
             }
         };
         debug!("Successfully enrolled the device, saving the configuration.");
         if let Err(err) = config.save(&config_path) {
             error!("{err}");
-            return;
+            return ExitCode::FAILURE;
         }
         info!(
             "Device has been successfully enrolled and the CLI configuration has been saved to \
@@ -686,10 +687,10 @@ async fn main() {
                         configuration file path using the \"--config\" option. Use \"dg --help\" \
                         to display all options."
                     );
-                    return;
+                    return ExitCode::SUCCESS;
                 }
                 error!("Failed to load CLI configuration: {err}");
-                return;
+                return ExitCode::SUCCESS;
             }
         };
         info!("Using the following CLI configuration: {config_path:?}");
@@ -752,6 +753,7 @@ async fn main() {
             }
         }
     }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
