@@ -1,9 +1,24 @@
-use super::*;
+use std::{sync::Arc, time::Duration};
 
-#[cfg(test)]
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose};
+use rustls::{
+    crypto::aws_lc_rs,
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+    ClientConfig, NamedGroup, ServerConfig,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::timeout,
+};
+use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::{accept_async, connect_async_tls_with_config, Connector};
+
+use super::{client_config, http_client_builder_with_config, websocket_client_config};
+
 fn client_config_with_extra_roots(
     config: Arc<ClientConfig>,
-    roots: Vec<rustls::pki_types::CertificateDer<'static>>,
+    roots: Vec<CertificateDer<'static>>,
 ) -> Arc<ClientConfig> {
     let mut config = (*config).clone();
     let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(
@@ -17,14 +32,7 @@ fn client_config_with_extra_roots(
     Arc::new(config)
 }
 
-fn server_fixture(
-    classical_only: bool,
-) -> (
-    rustls::ServerConfig,
-    rustls::pki_types::CertificateDer<'static>,
-) {
-    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose};
-    use rustls::{crypto::aws_lc_rs, pki_types::PrivatePkcs8KeyDer, ServerConfig};
+fn server_fixture(classical_only: bool) -> (ServerConfig, CertificateDer<'static>) {
     let mut ca_params = CertificateParams::new(Vec::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![
@@ -60,151 +68,122 @@ fn server_fixture(
     (server_config, ca_cert.der().clone())
 }
 
-#[cfg(test)]
-mod group_order {
-    use super::client_config;
-    use rustls::NamedGroup;
-
-    #[test]
-    fn test_key_exchange_groups_prefer_hybrid_then_classical() {
-        let config = client_config().expect("platform TLS configuration");
-        let groups: Vec<_> = config
-            .crypto_provider()
-            .kx_groups
-            .iter()
-            .map(|group| group.name())
-            .collect();
-        assert_eq!(
-            groups,
-            [
-                NamedGroup::X25519MLKEM768,
-                NamedGroup::X25519,
-                NamedGroup::secp256r1,
-                NamedGroup::secp384r1
-            ]
-        );
-    }
+#[test]
+fn test_key_exchange_groups_prefer_hybrid_then_classical() {
+    let config = client_config().expect("platform TLS configuration");
+    let groups: Vec<_> = config
+        .crypto_provider()
+        .kx_groups
+        .iter()
+        .map(|group| group.name())
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::X25519,
+            NamedGroup::secp256r1,
+            NamedGroup::secp384r1
+        ]
+    );
 }
 
-#[cfg(test)]
-mod handshake_tests {
-    use std::sync::Arc;
+async fn http_handshake(classical_only: bool) -> NamedGroup {
+    let (server_config, ca_cert) = server_fixture(classical_only);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = TlsAcceptor::from(Arc::new(server_config))
+            .accept(socket)
+            .await
+            .unwrap();
+        let group = socket
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .unwrap()
+            .name();
+        let mut request = [0; 4096];
+        assert!(socket.read(&mut request).await.unwrap() > 0);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+            .await
+            .unwrap();
+        group
+    });
+    let config = client_config_with_extra_roots(client_config().unwrap(), vec![ca_cert]);
+    let client = http_client_builder_with_config(config)
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let response = client
+        .get(format!("https://localhost:{}/", addr.port()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.text().await.unwrap(), "OK");
+    server.await.unwrap()
+}
 
-    use rustls::NamedGroup;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-    use tokio_rustls::TlsAcceptor;
+#[tokio::test]
+async fn test_reqwest_prefers_hybrid() {
+    assert_eq!(http_handshake(false).await, NamedGroup::X25519MLKEM768);
+}
 
-    async fn handshake(classical_only: bool) -> NamedGroup {
-        let (server_config, ca_cert) = super::server_fixture(classical_only);
+#[tokio::test]
+async fn test_reqwest_falls_back_to_x25519() {
+    assert_eq!(http_handshake(true).await, NamedGroup::X25519);
+}
+
+async fn websocket_handshake(classical_only: bool) -> NamedGroup {
+    timeout(Duration::from_secs(10), async {
+        let (mut config, ca_cert) = server_fixture(classical_only);
+        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = TlsAcceptor::from(Arc::new(server_config))
+            let socket = TlsAcceptor::from(Arc::new(config))
                 .accept(socket)
                 .await
                 .unwrap();
+            assert_eq!(
+                socket.get_ref().1.alpn_protocol(),
+                Some(b"http/1.1".as_slice())
+            );
             let group = socket
                 .get_ref()
                 .1
                 .negotiated_key_exchange_group()
                 .unwrap()
                 .name();
-            let mut request = [0; 4096];
-            assert!(socket.read(&mut request).await.unwrap() > 0);
-            socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
-                .await
-                .unwrap();
+            let _socket = accept_async(socket).await.unwrap();
             group
         });
         let config =
-            super::client_config_with_extra_roots(super::client_config().unwrap(), vec![ca_cert]);
-        let client = super::http_client_builder_with_config(config)
-            .no_proxy()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap();
-        let response = client
-            .get(format!("https://localhost:{}/", addr.port()))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.text().await.unwrap(), "OK");
+            client_config_with_extra_roots(websocket_client_config().unwrap(), vec![ca_cert]);
+        let (_socket, _) = connect_async_tls_with_config(
+            format!("wss://localhost:{}/", addr.port()),
+            None,
+            false,
+            Some(Connector::Rustls(config)),
+        )
+        .await
+        .unwrap();
         server.await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn test_reqwest_prefers_hybrid() {
-        assert_eq!(handshake(false).await, NamedGroup::X25519MLKEM768);
-    }
-
-    #[tokio::test]
-    async fn test_reqwest_falls_back_to_x25519() {
-        assert_eq!(handshake(true).await, NamedGroup::X25519);
-    }
+    })
+    .await
+    .expect("websocket handshake timed out")
 }
 
-mod websocket_tests {
-    use rustls::NamedGroup;
-    use std::{sync::Arc, time::Duration};
-    use tokio::net::TcpListener;
-    use tokio_rustls::TlsAcceptor;
-    use tokio_tungstenite::{accept_async, connect_async_tls_with_config, Connector};
+#[tokio::test]
+async fn test_websocket_prefers_hybrid() {
+    assert_eq!(websocket_handshake(false).await, NamedGroup::X25519MLKEM768);
+}
 
-    async fn handshake(classical_only: bool) -> NamedGroup {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let (mut config, ca_cert) = super::server_fixture(classical_only);
-            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                let socket = TlsAcceptor::from(Arc::new(config))
-                    .accept(socket)
-                    .await
-                    .unwrap();
-                assert_eq!(
-                    socket.get_ref().1.alpn_protocol(),
-                    Some(b"http/1.1".as_slice())
-                );
-                let group = socket
-                    .get_ref()
-                    .1
-                    .negotiated_key_exchange_group()
-                    .unwrap()
-                    .name();
-                let _socket = accept_async(socket).await.unwrap();
-                group
-            });
-            let config = super::client_config_with_extra_roots(
-                super::websocket_client_config().unwrap(),
-                vec![ca_cert],
-            );
-            let (_socket, _) = connect_async_tls_with_config(
-                format!("wss://localhost:{}/", addr.port()),
-                None,
-                false,
-                Some(Connector::Rustls(config)),
-            )
-            .await
-            .unwrap();
-            server.await.unwrap()
-        })
-        .await
-        .expect("websocket handshake timed out")
-    }
-
-    #[tokio::test]
-    async fn test_websocket_prefers_hybrid() {
-        assert_eq!(handshake(false).await, NamedGroup::X25519MLKEM768);
-    }
-
-    #[tokio::test]
-    async fn test_websocket_falls_back_to_x25519() {
-        assert_eq!(handshake(true).await, NamedGroup::X25519);
-    }
+#[tokio::test]
+async fn test_websocket_falls_back_to_x25519() {
+    assert_eq!(websocket_handshake(true).await, NamedGroup::X25519);
 }
