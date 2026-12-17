@@ -1,5 +1,7 @@
 #![cfg(all(unix, not(target_vendor = "apple")))]
 
+use std::process::Command;
+
 #[test]
 fn test_enrollment_without_ca_roots_exits_with_failure() {
     let dir = tempfile::tempdir().unwrap();
@@ -8,7 +10,7 @@ fn test_enrollment_without_ca_roots_exits_with_failure() {
     let ca_dir = dir.path().join("certs");
     std::fs::create_dir(&ca_dir).unwrap();
     let config = dir.path().join("config.json");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dg"))
+    let output = Command::new(env!("CARGO_BIN_EXE_dg"))
         .args([
             "--config",
             config.to_str().unwrap(),
