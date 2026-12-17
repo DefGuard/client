@@ -1,0 +1,7 @@
+# Keep all HTTPS and WebSocket clients on the shared key-exchange and certificate-verification policy.
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "use defguard_client_common::tls::http_client_builder" },
+    { path = "reqwest::Client::builder", reason = "use defguard_client_common::tls::http_client_builder" },
+    { path = "reqwest::ClientBuilder::new", reason = "use defguard_client_common::tls::http_client_builder" },
+    { path = "tokio_tungstenite::connect_async", reason = "use connect_async_tls_with_config and defguard_client_common::tls::websocket_client_config" },
+]

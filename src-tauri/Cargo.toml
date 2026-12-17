@@ -27,6 +27,8 @@ prost = "0.14"
 qrcode = { version = "0.15", features = ["image"] }
 regex = "1.13"
 reqwest = { version = "0.13", features = ["cookies", "json"] }
+rustls = { version = "0.23", features = ["aws-lc-rs"] }
+rustls-platform-verifier = "0.7"
 rust-ini = "0.21"
 secrecy = "0.10"
 semver = { version = "1.0", features = ["serde"] }
@@ -42,7 +44,7 @@ thiserror = "2.0"
 time = { version = "0.3", features = ["formatting", "macros"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
-tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
 tonic = { version = "0.14", default-features = false, features = [
     "codegen",
@@ -135,6 +137,7 @@ tauri-build = { version = "2.8", features = [] }
 vergen-git2.workspace = true
 
 [workspace.lints.clippy]
+disallowed_methods = "deny"
 uninlined_format_args = "deny"
 manual_let_else = "warn"
 redundant_closure = "warn"

@@ -52,7 +52,10 @@ async fn mock_registration(
     let session = enrollment::EnrollmentSession {
         cookie: "defguard_proxy=test-cookie".into(),
         proxy_url: proxy.uri().parse().unwrap(),
-        client: reqwest::Client::new(),
+        client: defguard_client_common::tls::http_client_builder()
+            .unwrap()
+            .build()
+            .expect("HTTP client should build"),
     };
     (proxy, session)
 }

@@ -3,6 +3,7 @@ use std::{
     fs::{create_dir_all, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
     str::FromStr,
     sync::Arc,
     time::Duration,
@@ -11,7 +12,7 @@ use std::{
 use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
 use clap::{builder::FalseyValueParser, command, value_parser, Arg, Command};
-use common::{dns_borrow, find_free_tcp_port, get_interface_name};
+use common::{dns_borrow, find_free_tcp_port, get_interface_name, tls::http_client_builder};
 use defguard_client_proto::conversions::normalize_allowed_ips;
 #[cfg(not(target_os = "macos"))]
 use defguard_wireguard_rs::Kernel;
@@ -158,6 +159,8 @@ enum CliError {
     MissingData,
     #[error(transparent)]
     Reqwest(#[from] reqwest::Error),
+    #[error("Failed to initialize TLS: {0}")]
+    Tls(#[from] common::tls::TlsError),
     #[error("Expected to receive 1 device config, found {0}")]
     TooManyDevices(usize),
     #[error(transparent)]
@@ -317,7 +320,7 @@ struct ApiError {
 /// Enroll device.
 async fn enroll(base_url: &Url, token: String) -> Result<CliConfig, CliError> {
     debug!("Starting enrollment through Defguard Proxy at {base_url}.");
-    let client = Client::builder().cookie_store(true).build()?;
+    let client = http_client_builder()?.cookie_store(true).build()?;
     let mut url = base_url.clone();
     url.set_path("/api/v1/enrollment/start");
     let result = client
@@ -455,23 +458,15 @@ async fn fetch_config(client: &Client, url: Url, token: String) -> Result<Device
     Ok(device_config)
 }
 
-/// Poll configuration from Defguard proxy in regular intervals.
-/// Exit when `DeviceConfig` differs from the current one.
-async fn poll_config(config: &mut CliConfig) {
+/// Poll configuration from Defguard proxy until it changes or polling is disabled.
+async fn poll_config(config: &CliConfig) -> Option<DeviceConfig> {
     debug!("Starting the configuration polling task.");
     let Some(token) = config.clone().token else {
         debug!(
             "No polling token found in the CLI configuration. Make sure you are using the latest \
-            Defguard version. Exiting."
+            Defguard version. Polling disabled."
         );
-        return;
-    };
-    let client = match Client::builder().cookie_store(true).build() {
-        Ok(client) => client,
-        Err(err) => {
-            error!("Failed to create a new HTTP client for config polling: {err}");
-            return;
-        }
+        return None;
     };
     let mut url = match Url::parse(&config.instance_info.proxy_url) {
         Ok(url) => url,
@@ -480,14 +475,24 @@ async fn poll_config(config: &mut CliConfig) {
                 "Failed to parse proxy URL ({}) for config polling: {err}",
                 &config.instance_info.proxy_url
             );
-            return;
+            return None;
         }
     };
     url.set_path("/api/v1/poll");
     debug!("Config polling setup done, starting the polling loop.");
     let mut interval = interval(INTERVAL_SECONDS);
-    loop {
+    // Retry initialization without signaling a configuration change to the VPN loop.
+    let client = loop {
         interval.tick().await;
+        let client = http_client_builder()
+            .map_err(CliError::from)
+            .and_then(|builder| builder.cookie_store(true).build().map_err(CliError::from));
+        match client {
+            Ok(client) => break client,
+            Err(err) => error!("Failed to create a new HTTP client for config polling: {err}"),
+        }
+    };
+    loop {
         debug!("Polling network configuration from proxy.");
         match fetch_config(&client, url.clone(), token.clone()).await {
             Ok(device_config) => {
@@ -498,9 +503,7 @@ async fn poll_config(config: &mut CliConfig) {
                         redact_device_config(&config.device_config),
                         redact_device_config(&device_config),
                     );
-                    config.device_config = device_config;
-                    debug!("New configuration has been successfully applied.");
-                    break;
+                    return Some(device_config);
                 }
                 debug!("Network configuration has not changed. Continuing.");
             }
@@ -517,6 +520,7 @@ async fn poll_config(config: &mut CliConfig) {
                 warn!("Failed to fetch configuration from proxy ({url}): {err}");
             }
         }
+        interval.tick().await;
     }
 }
 
@@ -536,7 +540,7 @@ async fn wait_for_hangup() {
 
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     // Define command line arguments.
     let config_opt = Arg::new("config")
         .help("Configuration file path")
@@ -625,7 +629,7 @@ async fn main() {
                 if !path.exists() {
                     if let Err(err) = create_dir_all(&path) {
                         error!("Failed to create default configuration path: {err}");
-                        return;
+                        return ExitCode::SUCCESS;
                     }
                 }
                 path.push("config.json");
@@ -635,7 +639,7 @@ async fn main() {
                     "Default configuration path is not available on this platform. Please, \
                     specify it explicitly."
                 );
-                return;
+                return ExitCode::SUCCESS;
             }
         }
     };
@@ -655,13 +659,13 @@ async fn main() {
             Ok(cfg) => cfg,
             Err(err) => {
                 error!("Enrollment process failed with error: {err}");
-                return;
+                return ExitCode::FAILURE;
             }
         };
         debug!("Successfully enrolled the device, saving the configuration.");
         if let Err(err) = config.save(&config_path) {
             error!("{err}");
-            return;
+            return ExitCode::FAILURE;
         }
         info!(
             "Device has been successfully enrolled and the CLI configuration has been saved to \
@@ -679,10 +683,10 @@ async fn main() {
                         configuration file path using the \"--config\" option. Use \"dg --help\" \
                         to display all options."
                     );
-                    return;
+                    return ExitCode::SUCCESS;
                 }
                 error!("Failed to load CLI configuration: {err}");
-                return;
+                return ExitCode::SUCCESS;
             }
         };
         info!("Using the following CLI configuration: {config_path:?}");
@@ -724,9 +728,10 @@ async fn main() {
                     perpetuum = false;
                     trigger.notified().await;
                 },
-                () = poll_config(&mut config), if config.token.is_some() => {
+                Some(device_config) = poll_config(&config), if config.token.is_some() => {
                     info!("Location configuration has changed, re-configuring and resetting the \
                         connection.");
+                    config.device_config = device_config;
                     if let Err(err) = config.save(&config_path) {
                         warn!("Failed to save the updated configuration: {err}");
                     }
@@ -745,6 +750,7 @@ async fn main() {
             }
         }
     }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
