@@ -725,12 +725,7 @@ export type UpdateInstanceResult = {
 
 /** 'unknown' is an outcome from a newer Core, wait on it like 'pending'. */
 export type DeviceVerificationOutcome =
-  | 'pending'
-  | 'verified'
-  | 'blocked'
-  | 'cancelled'
-  | 'expired'
-  | 'unknown';
+  'pending' | 'verified' | 'blocked' | 'cancelled' | 'expired' | 'unknown';
 
 export type DeviceVerificationCode = {
   code: string;
