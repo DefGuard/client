@@ -140,3 +140,13 @@ fn test_full_view_min_size_ignores_unusable_space() {
     assert_eq!(full_view_min_size((0.0, 0.0)), default);
     assert_eq!(full_view_min_size((f64::NAN, -10.0)), default);
 }
+
+#[test]
+fn test_compact_window_fits_any_display() {
+    // 2560x720 strip display @125% next to a 4K monitor: GTK reports a 2048x576 logical work area.
+    let strip = work_area(4096, 1152, 2.0);
+    let large = work_area(3840, 2160, 1.0);
+    assert!(compact_window_fits_any(&[strip, large]));
+    assert!(!compact_window_fits_any(&[strip]));
+    assert!(compact_window_fits_any(&[]));
+}

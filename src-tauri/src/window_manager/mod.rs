@@ -145,32 +145,48 @@ pub(crate) fn monitor_for_point(
         .and_then(|monitors| monitors.into_iter().next())
 }
 
-#[cfg(not(windows))]
-fn tray_work_area(app: &AppHandle) -> Option<WorkArea> {
+/// An empty list counts as a fit, so a failed monitor lookup never takes the tray away.
+#[must_use]
+pub(crate) fn compact_window_fits_any(work_areas: &[WorkArea]) -> bool {
+    work_areas.is_empty() || work_areas.iter().copied().any(compact_window_fits)
+}
+
+#[cfg(target_os = "macos")]
+fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
     let anchor = app
         .state::<AppState>()
         .tray_icon_rect
         .lock()
         .unwrap()
         .map(|rect| rect.position);
-    monitor_for_point(app, anchor).map(|monitor| WorkArea::from_monitor(&monitor))
+    monitor_for_point(app, anchor)
+        .map(|monitor| WorkArea::from_monitor(&monitor))
+        .into_iter()
+        .collect()
+}
+
+// The tray icon never reports its position on Linux, and the compositor chooses the output, so
+// GDK's first monitor says nothing about where the window opens. On Wayland GDK has no primary
+// monitor either, so a small secondary display would block the tray window everywhere.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
+    app.available_monitors()
+        .map(|monitors| monitors.iter().map(WorkArea::from_monitor).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
-fn tray_work_area(app: &AppHandle) -> Option<WorkArea> {
-    windows::tray_work_area(app)
+fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
+    windows::tray_work_area(app).into_iter().collect()
 }
 
 pub(crate) fn tray_window_fits(app: &AppHandle) -> bool {
-    let Some(work) = tray_work_area(app) else {
-        debug!("No display found for the tray window, assuming it fits");
-        return true;
-    };
-    let fits = compact_window_fits(work);
+    let work_areas = tray_work_areas(app);
+    let fits = compact_window_fits_any(&work_areas);
     if !fits {
         info!(
             "Tray window ({COMPACT_WINDOW_WIDTH}x{COMPACT_WINDOW_HEIGHT}) does not fit the display \
-            work area {work:?}, using the full view instead"
+            work areas {work_areas:?}, using the full view instead"
         );
     }
     fits
