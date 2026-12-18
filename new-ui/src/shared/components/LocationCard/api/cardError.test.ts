@@ -103,15 +103,12 @@ describe('connectErrorToCard', () => {
 
   it('uses the service error for an unavailable service', () => {
     expect(
-      connectErrorToCard(
-        { kind: 'serviceUnavailable', message: 'down', conflicts: [] },
-        location,
-      ),
+      connectErrorToCard({ kind: 'serviceUnavailable', message: 'down' }, location),
     ).toEqual({ message: DEFAULT_CONNECTION_ERROR, icon: IconKind.ServiceUnavailable });
   });
 
   it.each([
-    ['other', { kind: 'other' as const, message: 'daemon error', conflicts: [] }],
+    ['other', { kind: 'other' as const, message: 'daemon error' }],
     ['unparseable', null],
   ])('names the location for an %s error', (_, connectError) => {
     expect(connectErrorToCard(connectError, location)).toEqual({

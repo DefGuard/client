@@ -6,7 +6,7 @@ import { connectConfigureFactorsSource } from '../../../utils/configureFactorsSo
 import { ConnectionAbility, shouldStartMfa } from '../../../utils/mfa';
 import { IconKind } from '../../Icon';
 import { connectErrorToCard } from '../api/cardError';
-import { openRouteConflictInFullView, parseConnectError } from '../api/connectError';
+import { parseConnectError } from '../api/connectError';
 import { showSystemExtensionModal } from '../api/systemExtension';
 import { useLocationCardContext } from '../context/context';
 import { LocationCardViews } from '../context/types';
@@ -35,8 +35,6 @@ export const LocationCardConnectButton = () => {
       ) {
         setPostureError(connectError.message);
         setView(LocationCardViews.PostureCheckFail);
-      } else if (connectError?.kind === 'routeConflict') {
-        void openRouteConflictInFullView({ location, conflicts: connectError.conflicts });
       } else if (connectError?.kind === 'systemExtensionDisabled') {
         void showSystemExtensionModal();
       } else {

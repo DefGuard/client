@@ -113,9 +113,9 @@ export const config: WebdriverIO.Config = {
 		}
 
 		if (launchConfig?.args) {
-			const tauriOptions = caps["tauri:options"] as
-				| { args?: string[] }
-				| undefined;
+			const tauriOptions = (
+				"tauri:options" in caps ? caps["tauri:options"] : undefined
+			) as { args?: string[] } | undefined;
 			if (!tauriOptions) {
 				throw new Error(
 					"Missing tauri:options capability for launch arguments",

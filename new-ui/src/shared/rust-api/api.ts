@@ -66,8 +66,7 @@ const setLocationMfaStepPlan = (args: SetLocationMfaStepPlanArgs): Promise<void>
 const connect = (args: ConnectionArgs): Promise<void> =>
   invoke(TauriCommand.Connect, args);
 
-const checkCanConnect = (locationId: number): Promise<void> =>
-  invoke(TauriCommand.CheckCanConnect, { locationId });
+const checkCanConnect = (): Promise<void> => invoke(TauriCommand.CheckCanConnect);
 
 const openSystemExtensionSettings = (): Promise<void> =>
   invoke(TauriCommand.OpenSystemExtensionSettings);

@@ -14,7 +14,6 @@ use active_state::ActiveConnectionInfo;
 pub use apple::sync_locations_and_tunnels;
 use chrono::Utc;
 use defguard_wireguard_rs::net::IpAddrMask;
-use serde::Serialize;
 pub use setup::{disconnect_interface, execute_command};
 #[cfg(not(target_os = "macos"))]
 pub use setup::{setup_interface, setup_interface_tunnel};
@@ -40,23 +39,11 @@ pub enum ConnectionTarget {
     Tunnel(Tunnel<Id>),
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct ConflictingConnection {
-    pub id: Id,
-    pub connection_type: ConnectionType,
-    pub name: String,
-}
-
 impl ConnectionTarget {
-    fn as_conflict(&self) -> ConflictingConnection {
-        let (id, connection_type, name) = match self {
+    fn identity(&self) -> (Id, ConnectionType, &str) {
+        match self {
             Self::Location(location) => (location.id, ConnectionType::Location, &location.name),
             Self::Tunnel(tunnel) => (tunnel.id, ConnectionType::Tunnel, &tunnel.name),
-        };
-        ConflictingConnection {
-            id,
-            connection_type,
-            name: name.clone(),
         }
     }
 
@@ -71,19 +58,13 @@ impl ConnectionTarget {
         }
     }
 
-    pub async fn ensure_no_route_conflict(
+    async fn log_route_overlaps(
         &self,
         pool: &DbPool,
         route_all_traffic: Option<bool>,
     ) -> Result<(), Error> {
-        let ConflictingConnection {
-            id,
-            connection_type,
-            name,
-        } = self.as_conflict();
+        let (id, connection_type, name) = self.identity();
         let networks = self.routed_networks(pool, route_all_traffic).await?;
-
-        let mut conflicts = Vec::new();
         for (active_id, active_type) in active_connection_ids().await {
             if (active_id, active_type) == (id, connection_type) {
                 continue;
@@ -98,21 +79,28 @@ impl ConnectionTarget {
             };
             let Some(active) = active else { continue };
             let active_networks = active.routed_networks(pool, None).await?;
-            if networks.iter().any(|network| {
-                active_networks
+            let overlaps: Vec<_> = networks
+                .iter()
+                .flat_map(|network| {
+                    active_networks.iter().filter_map(move |active_network| {
+                        networks_conflict(network, active_network)
+                            .then_some((network, active_network))
+                    })
+                })
+                .collect();
+            if !overlaps.is_empty() {
+                let (_, _, active_name) = active.identity();
+                let overlaps = overlaps
                     .iter()
-                    .any(|active| networks_conflict(network, active))
-            }) {
-                conflicts.push(active.as_conflict());
+                    .map(|(network, active_network)| format!("{network} vs {active_network}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                warn!(
+                    "Routes for \"{name}\" overlap with active connection \"{active_name}\": {overlaps}"
+                );
             }
         }
-
-        if conflicts.is_empty() {
-            return Ok(());
-        }
-        let error = Error::RouteConflict { name, conflicts };
-        error!("Refusing to connect {connection_type} {id}: {error}");
-        Err(error)
+        Ok(())
     }
 }
 
@@ -124,9 +112,7 @@ pub async fn bring_up(
     pool: &DbPool,
     route_all_traffic: Option<bool>,
 ) -> Result<String, Error> {
-    target
-        .ensure_no_route_conflict(pool, route_all_traffic)
-        .await?;
+    target.log_route_overlaps(pool, route_all_traffic).await?;
 
     #[cfg(not(target_os = "macos"))]
     {

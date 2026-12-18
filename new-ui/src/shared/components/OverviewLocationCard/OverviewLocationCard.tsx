@@ -22,7 +22,6 @@ import { Divider } from '../Divider/Divider';
 import { IconKind } from '../Icon';
 import {
   handleFullViewConnectError,
-  openRouteConflictModal,
   preflightConnect,
 } from '../LocationCard/api/connectError';
 import { ConnectButton } from '../LocationCard/components/ConnectButton/ConnectButton';
@@ -51,9 +50,7 @@ export const OverviewLocationCard = ({ location, instance }: Props) => {
   const { mutate: connect, isPending: isConnecting } = useMutation({
     mutationFn: api.connect,
     onError: (err) => {
-      handleFullViewConnectError(location, err, () =>
-        connect({ connectionType: location.connection_type, locationId: location.id }),
-      );
+      handleFullViewConnectError(location, err);
     },
     meta: {
       invalidate: ['locations'],
@@ -107,13 +104,8 @@ export const OverviewLocationCard = ({ location, instance }: Props) => {
           autoStartOpenId: appConfig.auto_start_openid_mfa,
           mfaMethod: stepPlan[0],
         });
-      void preflightConnect(location).then((conflicts) => {
-        if (!conflicts) return;
-        if (conflicts.length > 0) {
-          openRouteConflictModal(location, conflicts, openMfa);
-        } else {
-          openMfa();
-        }
+      void preflightConnect().then((canConnect) => {
+        if (canConnect) openMfa();
       });
       return;
     }

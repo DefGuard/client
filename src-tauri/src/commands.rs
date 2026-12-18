@@ -7,7 +7,7 @@ use defguard_client_core::connection::daemon_client::DAEMON_CLIENT;
 use defguard_client_core::{
     connection::{
         active_connections::{find_connection, get_connection_id_by_type, ACTIVE_CONNECTIONS},
-        disconnect_interface, ConflictingConnection, ConnectionTarget,
+        disconnect_interface,
     },
     enrollment::{self},
     mfa::{self, MfaAuthSession},
@@ -90,11 +90,6 @@ pub enum ConnectError {
     #[error("Service unavailable: {message}")]
     ServiceUnavailable { message: String },
     #[error("{message}")]
-    RouteConflict {
-        message: String,
-        conflicts: Vec<ConflictingConnection>,
-    },
-    #[error("{message}")]
     SystemExtensionDisabled { message: String },
     #[error("{message}")]
     Other { message: String },
@@ -127,10 +122,6 @@ impl From<Error> for ConnectError {
         match error {
             Error::PostureCheckFailed(message) => Self::PostureCheckFailed { message },
             Error::ServiceUnavailable(message) => Self::ServiceUnavailable { message },
-            Error::RouteConflict { ref conflicts, .. } => Self::RouteConflict {
-                conflicts: conflicts.clone(),
-                message: error.to_string(),
-            },
             error => Self::Other {
                 message: error.to_string(),
             },
@@ -355,7 +346,7 @@ pub async fn connect(
 
 /// Checks run before starting MFA, which reaches `connect` only after the user authenticates.
 #[tauri::command(async)]
-pub async fn check_can_connect(location_id: Id) -> Result<(), ConnectError> {
+pub async fn check_can_connect() -> Result<(), ConnectError> {
     #[cfg(all(target_os = "macos", feature = "macos_installer"))]
     {
         if !vpn_extension_ready().await {
@@ -363,12 +354,6 @@ pub async fn check_can_connect(location_id: Id) -> Result<(), ConnectError> {
         }
     }
 
-    let location = Location::find_by_id(&*DB_POOL, location_id)
-        .await?
-        .ok_or(Error::NotFound)?;
-    ConnectionTarget::Location(location)
-        .ensure_no_route_conflict(&DB_POOL, None)
-        .await?;
     Ok(())
 }
 
@@ -2139,11 +2124,6 @@ async fn mfa_start_request(
     if location.instance_id != instance_id {
         return Err("Location does not belong to the instance".into());
     }
-    // FIXME: ugly struct
-    ConnectionTarget::Location(location.clone())
-        .ensure_no_route_conflict(&DB_POOL, None)
-        .await
-        .map_err(|err| err.to_string())?;
     let posture_data = if location.posture_check_required {
         Some(
             defguard_client_posture::get_posture_data()
