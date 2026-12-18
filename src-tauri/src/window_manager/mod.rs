@@ -165,15 +165,8 @@ fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
         .collect()
 }
 
-// The tray icon never reports its position on Linux, and the compositor chooses the output, so
-// GDK's first monitor says nothing about where the window opens. On Wayland GDK has no primary
-// monitor either, so a small secondary display would block the tray window everywhere.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
-    app.available_monitors()
-        .map(|monitors| monitors.iter().map(WorkArea::from_monitor).collect())
-        .unwrap_or_default()
-}
+#[cfg(target_os = "linux")]
+use linux::tray_work_areas;
 
 #[cfg(windows)]
 fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
@@ -314,6 +307,8 @@ impl WindowManager {
         }
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        linux::fall_back_if_tray_clipped(app);
         Ok(window)
     }
 
@@ -370,6 +365,9 @@ pub mod windows;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// Opens the full view instead when the tray window does not fit, returns the shown window label.
 pub(crate) fn show_tray_window(app: &AppHandle) -> &'static str {
@@ -450,6 +448,10 @@ pub fn trigger_mfa(app: &AppHandle, location: &Location<Id>) {
         show_tray_window(app)
     };
     let payload = mfa_trigger_payload(location);
+    #[cfg(target_os = "linux")]
+    if target == COMPACT_WINDOW_ID {
+        *app.state::<AppState>().tray_mfa_trigger.lock().unwrap() = Some(payload.clone());
+    }
     let _ = app.emit_to(target, EventKey::MfaTrigger.into(), &payload);
 }
 

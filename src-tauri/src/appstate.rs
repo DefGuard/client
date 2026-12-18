@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     app_config::AppConfig,
-    database::models::{connection::ActiveConnection, Id},
+    database::models::{connection::ActiveConnection, location::Location, Id},
     device_verification::ActiveVerification,
     events::AddInstancePayload,
     session_state::SessionState,
@@ -71,6 +71,9 @@ pub struct AppState {
     pub app_config: Mutex<AppConfig>,
     pub tray_icon_rect: Mutex<Option<TrayIconRect>>,
     pub tray_window_position: Mutex<Option<PhysicalPosition<i32>>>,
+    /// `MfaTrigger` payload sent to the tray window as it opened, re-sent to the full view if the tray
+    /// window does not fit the display it opened on (Linux).
+    pub tray_mfa_trigger: Mutex<Option<Location<Id>>>,
     stat_threads: Mutex<HashMap<(Id, ConnectionType), JoinHandle<()>>>,
     pub provisioning_config: Mutex<Option<ProvisioningConfig>>,
     pub provisioning_instance_id: Mutex<Option<String>>,
@@ -100,6 +103,7 @@ impl AppState {
             app_config: Mutex::new(config),
             tray_icon_rect: Mutex::new(None),
             tray_window_position: Mutex::new(None),
+            tray_mfa_trigger: Mutex::new(None),
             stat_threads: Mutex::new(HashMap::new()),
             provisioning_config: Mutex::new(provisioning_config),
             provisioning_instance_id: Mutex::new(None),
