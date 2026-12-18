@@ -57,23 +57,6 @@
     "process:allow-exit",
     "allow-app-commands",
     {
-      "identifier": "http:default",
-      "allow": [
-        {
-          "url": "https://**"
-        },
-        {
-          "url": "http://**"
-        },
-        {
-          "url": "https://*:*"
-        },
-        {
-          "url": "http://*:*"
-        }
-      ]
-    },
-    {
       "identifier": "opener:allow-open-url",
       "allow": [
         {

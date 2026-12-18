@@ -1,4 +1,4 @@
-{mkCraneLib}: {
+{mkCraneLib, rustOverlay}: {
   config,
   lib,
   pkgs,
@@ -6,8 +6,13 @@
 }: let
   inherit (lib) mkDefault mkEnableOption mkIf mkMerge mkOption optional types;
 
-  craneLib = mkCraneLib pkgs;
-  defguard-client = pkgs.callPackage ./package.nix {inherit pkgs craneLib;};
+  rustToolchain = (pkgs.extend rustOverlay).rust-bin.stable.latest.default;
+  craneLib = (mkCraneLib pkgs).overrideToolchain (_: rustToolchain);
+  defguard-client = pkgs.callPackage ./package.nix {
+    inherit pkgs craneLib;
+    cargo = rustToolchain;
+    rustc = rustToolchain;
+  };
 
   svcCfg = config.services.defguard-client-daemon;
   clientCfg = config.programs.defguard-client;

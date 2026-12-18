@@ -176,7 +176,6 @@ tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-deep-link = "2.6"
 tauri-plugin-dialog = "2.8"
 tauri-plugin-fs = "2.7"
-tauri-plugin-http = { version = "2.9", features = ["unsafe-headers", "native-tls"] }
 tauri-plugin-log = "2.10"
 tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2.7"

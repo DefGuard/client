@@ -92,7 +92,7 @@
     inherit version pnpm;
     src = ../new-ui;
     fetcherVersion = 4;
-    hash = "sha256-ZbAQq1dqsRr38ElHpd4QpJSAYNYr5PGxnEy5hKEFPfo=";
+    hash = "sha256-eBDEv9Z2qYE1C8XYXcLn6gDZPqE5ebCOXY8I/Ulik1M=";
   };
 
   # Pre-build the new UI frontend so Tauri can serve it as WebviewUrl::App("compact/") and "full/".
@@ -152,9 +152,11 @@ in
       # cargo re-runs the build script and refreshes OUT_DIR to the current
       # path.  libtauri*.rlib in deps/ is untouched.
       rm -rf src-tauri/target/release/build/tauri-*
-      find src-tauri/target/release/.fingerprint \
-        -maxdepth 1 -type d \( -name 'tauri-*' -o -name 'tauri_*' \) \
-        -exec rm -f '{}/build-script-run' \;
+      if [ -d src-tauri/target/release/.fingerprint ]; then
+        find src-tauri/target/release/.fingerprint \
+          -maxdepth 1 -type d \( -name 'tauri-*' -o -name 'tauri_*' \) \
+          -exec rm -f '{}/build-script-run' \;
+      fi
     '';
 
     buildPhase = ''
