@@ -1,6 +1,6 @@
 import './style.scss';
 import { clsx } from 'clsx';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { motionTransitionStandard } from '../../consts';
 import { isPresent } from '../../utils/isPresent';
@@ -90,15 +90,21 @@ export const Button = ({
         )}
       </motion.div>
 
-      <motion.div
-        className="loader-overlay"
-        aria-hidden={!isLoading}
-        initial={false}
-        animate={{ opacity: isLoading ? 1 : 0 }}
-        transition={loaderTransition}
-      >
-        <LoaderSpinner variant="primary" />
-      </motion.div>
+      {/* Keep the spinner unmounted while idle: a running infinite animation makes
+          WebKitGTK 2.52 render frames continuously, even when the spinner is invisible. */}
+      <AnimatePresence mode="wait">
+        {isLoading && (
+          <motion.div
+            className="loader-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: motionTransitionStandard }}
+            transition={loaderTransition}
+          >
+            <LoaderSpinner variant="primary" />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </button>
   );
 };
