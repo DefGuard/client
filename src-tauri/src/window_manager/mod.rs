@@ -6,6 +6,9 @@ use tauri::{
 #[cfg(not(windows))]
 use tauri::{Monitor, PhysicalPosition};
 
+#[cfg(target_os = "linux")]
+use linux::tray_work_areas;
+
 use crate::{
     appstate::AppState,
     commands::{build_instance_info, build_location_info, load_auto_connect_context},
@@ -165,9 +168,6 @@ fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
         .collect()
 }
 
-#[cfg(target_os = "linux")]
-use linux::tray_work_areas;
-
 #[cfg(windows)]
 fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
     windows::tray_work_area(app).into_iter().collect()
@@ -308,7 +308,9 @@ impl WindowManager {
         let _ = window.show();
         let _ = window.set_focus();
         #[cfg(target_os = "linux")]
-        linux::fall_back_if_tray_clipped(app);
+        if linux::tray_may_be_clipped(app) {
+            linux::schedule_tray_fit_check(app);
+        }
         Ok(window)
     }
 
@@ -448,9 +450,12 @@ pub fn trigger_mfa(app: &AppHandle, location: &Location<Id>) {
         show_tray_window(app)
     };
     let payload = mfa_trigger_payload(location);
+    // Sending now would start the flow in the tray window even when the fit check then swaps to
+    // the full view, so the check sends it.
     #[cfg(target_os = "linux")]
-    if target == COMPACT_WINDOW_ID {
-        *app.state::<AppState>().tray_mfa_trigger.lock().unwrap() = Some(payload.clone());
+    if target == COMPACT_WINDOW_ID && linux::tray_may_be_clipped(app) {
+        *app.state::<AppState>().tray_mfa_trigger.lock().unwrap() = Some(payload);
+        return;
     }
     let _ = app.emit_to(target, EventKey::MfaTrigger.into(), &payload);
 }

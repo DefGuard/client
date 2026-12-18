@@ -71,8 +71,8 @@ pub struct AppState {
     pub app_config: Mutex<AppConfig>,
     pub tray_icon_rect: Mutex<Option<TrayIconRect>>,
     pub tray_window_position: Mutex<Option<PhysicalPosition<i32>>>,
-    /// `MfaTrigger` payload sent to the tray window as it opened, re-sent to the full view if the tray
-    /// window does not fit the display it opened on (Linux).
+    /// Only used on Linux: `MfaTrigger` payload held back until the tray window fit check picks the
+    /// window that hosts the flow.
     pub tray_mfa_trigger: Mutex<Option<Location<Id>>>,
     stat_threads: Mutex<HashMap<(Id, ConnectionType), JoinHandle<()>>>,
     pub provisioning_config: Mutex<Option<ProvisioningConfig>>,

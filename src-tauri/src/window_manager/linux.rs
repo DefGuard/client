@@ -4,8 +4,8 @@ use tauri::{async_runtime, AppHandle, Emitter, Manager};
 use tokio::time::sleep;
 
 use super::{
-    compact_window_fits, swap_to_full_view, WorkArea, COMPACT_WINDOW_HEIGHT, COMPACT_WINDOW_ID,
-    COMPACT_WINDOW_WIDTH, FULL_VIEW_WINDOW_ID,
+    compact_window_fits, fit_full_view_to_work_area, swap_to_full_view, WorkArea,
+    COMPACT_WINDOW_ID, FULL_VIEW_WINDOW_ID,
 };
 use crate::{appstate::AppState, events::EventKey};
 
@@ -22,45 +22,55 @@ pub(super) fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
         .unwrap_or_default()
 }
 
-/// Swaps the tray window for the full view once mapped, if it does not fit the display the
-/// window manager put it on.
-pub(super) fn fall_back_if_tray_clipped(app: &AppHandle) {
+/// Whether some display is too small for the tray window, so where it opens matters.
+pub(super) fn tray_may_be_clipped(app: &AppHandle) -> bool {
+    !tray_work_areas(app).into_iter().all(compact_window_fits)
+}
+
+/// Runs [`check_tray_fit`] after `TRAY_MAP_DELAY`, by which the compositor has normally mapped the
+/// tray window.
+pub(super) fn schedule_tray_fit_check(app: &AppHandle) {
     let app = app.clone();
     async_runtime::spawn(async move {
         sleep(TRAY_MAP_DELAY).await;
         let main_thread_app = app.clone();
-        if let Err(err) = app.run_on_main_thread(move || swap_if_tray_clipped(&main_thread_app)) {
+        if let Err(err) = app.run_on_main_thread(move || check_tray_fit(&main_thread_app)) {
             error!("Failed to schedule the tray window fit check: {err:?}");
         }
     });
 }
 
-fn swap_if_tray_clipped(app: &AppHandle) {
+/// Sends the held MFA prompt only after choosing the host window, so a single OpenID sign-in starts.
+fn check_tray_fit(app: &AppHandle) {
+    let host = if let Some(work) = clipped_tray_work_area(app) {
+        info!("Tray window does not fit the display it opened on ({work:?}), using the full view");
+        swap_to_full_view(app.clone());
+        // The hidden full view measured a guessed monitor, while the compositor usually opens it
+        // on the same output as the tray window.
+        if let Some(full_view) = app.get_webview_window(FULL_VIEW_WINDOW_ID) {
+            fit_full_view_to_work_area(&full_view, work);
+        }
+        FULL_VIEW_WINDOW_ID
+    } else {
+        COMPACT_WINDOW_ID
+    };
     let pending_mfa = app
         .state::<AppState>()
         .tray_mfa_trigger
         .lock()
         .unwrap()
         .take();
-    let Some(window) = app
-        .get_webview_window(COMPACT_WINDOW_ID)
-        .filter(|window| window.is_visible().unwrap_or(false))
-    else {
-        return;
-    };
-    let Ok(Some(monitor)) = window.current_monitor() else {
-        return;
-    };
-    let work = WorkArea::from_monitor(&monitor);
-    if compact_window_fits(work) {
-        return;
-    }
-    info!(
-        "Tray window ({COMPACT_WINDOW_WIDTH}x{COMPACT_WINDOW_HEIGHT}) does not fit the work area \
-        {work:?} of the display it opened on, using the full view instead"
-    );
-    swap_to_full_view(app.clone());
     if let Some(payload) = pending_mfa {
-        let _ = app.emit_to(FULL_VIEW_WINDOW_ID, EventKey::MfaTrigger.into(), &payload);
+        let _ = app.emit_to(host, EventKey::MfaTrigger.into(), &payload);
     }
+}
+
+/// `None` when the tray window is hidden or fits.
+fn clipped_tray_work_area(app: &AppHandle) -> Option<WorkArea> {
+    let window = app
+        .get_webview_window(COMPACT_WINDOW_ID)
+        .filter(|window| window.is_visible().unwrap_or(false))?;
+    let monitor = window.current_monitor().ok().flatten()?;
+    let work = WorkArea::from_monitor(&monitor);
+    (!compact_window_fits(work)).then_some(work)
 }
