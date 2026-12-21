@@ -15,9 +15,11 @@ use tauri::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+use crate::database::models::location::Location;
 use crate::{
     app_config::AppConfig,
-    database::models::{connection::ActiveConnection, location::Location, Id},
+    database::models::{connection::ActiveConnection, Id},
     device_verification::ActiveVerification,
     events::AddInstancePayload,
     session_state::SessionState,
@@ -71,8 +73,9 @@ pub struct AppState {
     pub app_config: Mutex<AppConfig>,
     pub tray_icon_rect: Mutex<Option<TrayIconRect>>,
     pub tray_window_position: Mutex<Option<PhysicalPosition<i32>>>,
-    /// Only used on Linux: `MfaTrigger` payload held back until the tray window fit check picks the
-    /// window that hosts the flow.
+    /// `MfaTrigger` payload held back until the tray window fit check picks the window that hosts
+    /// the flow.
+    #[cfg(target_os = "linux")]
     pub tray_mfa_trigger: Mutex<Option<Location<Id>>>,
     stat_threads: Mutex<HashMap<(Id, ConnectionType), JoinHandle<()>>>,
     pub provisioning_config: Mutex<Option<ProvisioningConfig>>,
@@ -103,6 +106,7 @@ impl AppState {
             app_config: Mutex::new(config),
             tray_icon_rect: Mutex::new(None),
             tray_window_position: Mutex::new(None),
+            #[cfg(target_os = "linux")]
             tray_mfa_trigger: Mutex::new(None),
             stat_threads: Mutex::new(HashMap::new()),
             provisioning_config: Mutex::new(provisioning_config),
