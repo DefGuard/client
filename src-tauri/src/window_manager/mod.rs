@@ -6,6 +6,9 @@ use tauri::{
 #[cfg(not(windows))]
 use tauri::{Monitor, PhysicalPosition};
 
+#[cfg(target_os = "linux")]
+use linux::tray_work_areas;
+
 use crate::{
     appstate::AppState,
     commands::{build_instance_info, build_location_info, load_auto_connect_context},
@@ -145,32 +148,38 @@ pub(crate) fn monitor_for_point(
         .and_then(|monitors| monitors.into_iter().next())
 }
 
-#[cfg(not(windows))]
-fn tray_work_area(app: &AppHandle) -> Option<WorkArea> {
+/// An empty list counts as a fit, so a failed monitor lookup never takes the tray away.
+#[must_use]
+pub(crate) fn compact_window_fits_any(work_areas: &[WorkArea]) -> bool {
+    work_areas.is_empty() || work_areas.iter().copied().any(compact_window_fits)
+}
+
+#[cfg(target_os = "macos")]
+fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
     let anchor = app
         .state::<AppState>()
         .tray_icon_rect
         .lock()
         .unwrap()
         .map(|rect| rect.position);
-    monitor_for_point(app, anchor).map(|monitor| WorkArea::from_monitor(&monitor))
+    monitor_for_point(app, anchor)
+        .map(|monitor| WorkArea::from_monitor(&monitor))
+        .into_iter()
+        .collect()
 }
 
 #[cfg(windows)]
-fn tray_work_area(app: &AppHandle) -> Option<WorkArea> {
-    windows::tray_work_area(app)
+fn tray_work_areas(app: &AppHandle) -> Vec<WorkArea> {
+    windows::tray_work_area(app).into_iter().collect()
 }
 
 pub(crate) fn tray_window_fits(app: &AppHandle) -> bool {
-    let Some(work) = tray_work_area(app) else {
-        debug!("No display found for the tray window, assuming it fits");
-        return true;
-    };
-    let fits = compact_window_fits(work);
+    let work_areas = tray_work_areas(app);
+    let fits = compact_window_fits_any(&work_areas);
     if !fits {
         info!(
             "Tray window ({COMPACT_WINDOW_WIDTH}x{COMPACT_WINDOW_HEIGHT}) does not fit the display \
-            work area {work:?}, using the full view instead"
+            work areas {work_areas:?}, using the full view instead"
         );
     }
     fits
@@ -298,6 +307,10 @@ impl WindowManager {
         }
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if linux::tray_may_be_clipped(app) {
+            linux::schedule_tray_fit_check(app);
+        }
         Ok(window)
     }
 
@@ -354,6 +367,9 @@ pub mod windows;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// Opens the full view instead when the tray window does not fit, returns the shown window label.
 pub(crate) fn show_tray_window(app: &AppHandle) -> &'static str {
@@ -434,6 +450,13 @@ pub fn trigger_mfa(app: &AppHandle, location: &Location<Id>) {
         show_tray_window(app)
     };
     let payload = mfa_trigger_payload(location);
+    // Sending now would start the flow in the tray window even when the fit check then swaps to
+    // the full view, so the check sends it.
+    #[cfg(target_os = "linux")]
+    if target == COMPACT_WINDOW_ID && linux::tray_may_be_clipped(app) {
+        *app.state::<AppState>().tray_mfa_trigger.lock().unwrap() = Some(payload);
+        return;
+    }
     let _ = app.emit_to(target, EventKey::MfaTrigger.into(), &payload);
 }
 
