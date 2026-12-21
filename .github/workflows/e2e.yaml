@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   e2e:
+    # "test-<platform>": DefGuard/testing gathers the results of jobs named like this,
+    # each from its "e2e-results-<platform>" artifact
+    name: test-linux
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: [self-hosted, Linux, X64]
     concurrency:
@@ -128,6 +131,17 @@ jobs:
           path: e2e-logs
           if-no-files-found: warn
           retention-days: 7
+
+      # Test results (e2e/results/results.json, see e2e/helpers/resultsReporter.ts),
+      # gathered into the milestone issues of DefGuard/testing
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-results-linux
+          path: e2e/results
+          if-no-files-found: warn
+          retention-days: 14
 
   lint-e2e:
     runs-on:

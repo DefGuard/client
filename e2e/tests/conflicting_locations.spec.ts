@@ -137,7 +137,7 @@ describe("conflicting locations", () => {
 		}
 	});
 
-	it("lists the conflict in the full view and switches only on confirm", async () => {
+	it("lists the conflict in the full view and switches only on confirm @scenario:desktop-vpn-connecting-to-conflicting-location", async () => {
 		await selectTunnel(first.name);
 		await connectAndPing(FULL_MFA_VIEW);
 
@@ -158,7 +158,7 @@ describe("conflicting locations", () => {
 		await waitForActiveTunnels([]);
 	});
 
-	it("opens the conflict in the full view when connecting from the tray", async () => {
+	it("opens the conflict in the full view when connecting from the tray @scenario:desktop-vpn-connecting-to-conflicting-location", async () => {
 		await selectTunnel(first.name);
 		await connectAndPing(FULL_MFA_VIEW);
 
@@ -177,7 +177,7 @@ describe("conflicting locations", () => {
 		await waitForActiveTunnels([]);
 	});
 
-	it("connects a tunnel whose routes do not overlap next to an active one", async () => {
+	it("connects a tunnel whose routes do not overlap next to an active one @scenario:desktop-vpn-connecting-to-conflicting-location", async () => {
 		await selectTunnel(first.name);
 		await connectAndPing(FULL_MFA_VIEW);
 

@@ -7,6 +7,11 @@ import {
 	getLaunchConfig,
 	writeLaunchFiles,
 } from "./helpers/launchConfig.js";
+import ResultsReporter, {
+	clearResults,
+	mergeResults,
+	type ResultsReporterOptions,
+} from "./helpers/resultsReporter.js";
 
 const here = import.meta.dirname;
 
@@ -14,6 +19,17 @@ const DRIVER_PORT = 4444;
 const DRIVER_READY_DELAY_MS = 1_000;
 const TEST_TIMEOUT_MS = 120_000;
 const WAIT_FOR_TIMEOUT_MS = 15_000;
+
+// Results for DefGuard/testing (see helpers/resultsReporter.ts), uploaded by CI
+const resultsDir = path.join(here, "results");
+const platform =
+	{ darwin: "macos", win32: "windows" }[process.platform as string] ??
+	process.platform;
+const resultsOptions: ResultsReporterOptions = {
+	resultsDir,
+	testDir: path.join(here, "tests"),
+	projectName: platform,
+};
 
 const envFile = path.resolve(here, ".env");
 if (fs.existsSync(envFile)) {
@@ -76,7 +92,7 @@ export const config: WebdriverIO.Config = {
 			"tauri:options": { application: clientBinary },
 		} as WebdriverIO.Capabilities,
 	],
-	reporters: ["spec"],
+	reporters: ["spec", [ResultsReporter, resultsOptions]],
 	framework: "mocha",
 	mochaOpts: { ui: "bdd", timeout: TEST_TIMEOUT_MS },
 	waitforTimeout: WAIT_FOR_TIMEOUT_MS,
@@ -84,6 +100,7 @@ export const config: WebdriverIO.Config = {
 	connectionRetryCount: 2,
 
 	onPrepare: () => {
+		clearResults(resultsDir);
 		if (!fs.existsSync(clientBinary)) {
 			throw new Error(
 				`Client binary not found at ${clientBinary}. Build it with ` +
@@ -151,5 +168,14 @@ export const config: WebdriverIO.Config = {
 		}
 	},
 
-	onComplete: cleanup,
+	onComplete: (exitCode: number) => {
+		// One results file per platform: the config name says which, so the results of
+		// several platforms' jobs are told apart when they are gathered
+		mergeResults(
+			resultsDir,
+			`${path.join(here, "wdio.conf.ts")} [${platform}]`,
+			exitCode,
+		);
+		cleanup();
+	},
 };

@@ -26,6 +26,9 @@ importers:
       '@wdio/mocha-framework':
         specifier: ^9.30.0
         version: 9.30.0(supports-color@8.1.1)
+      '@wdio/reporter':
+        specifier: ^9.29.1
+        version: 9.29.1
       '@wdio/spec-reporter':
         specifier: ^9.29.1
         version: 9.29.1

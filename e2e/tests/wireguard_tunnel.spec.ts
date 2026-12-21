@@ -113,7 +113,7 @@ describe("WireGuard tunnel", () => {
 		}
 	});
 
-	it("adds a tunnel from a core-provisioned config", async () => {
+	it("adds a tunnel from a core-provisioned config @scenario:desktop-wireguard-adding-new-wireguard-tunnel", async () => {
 		await switchToFullView();
 		await $("#add-page-view").$("button=Add tunnel").click();
 		await $("#add-tunnel-page").$("button=Add tunnel").click();
@@ -187,7 +187,7 @@ describe("WireGuard tunnel", () => {
 		await $("#update-tunnel-modal").waitForDisplayed({ reverse: true });
 	});
 
-	it("connects the tunnel and pings the gateway from the full view", async () => {
+	it("connects the tunnel and pings the gateway from the full view @scenario:desktop-wireguard-adding-new-wireguard-tunnel", async () => {
 		await selectTunnel(config.name);
 
 		await connectAndPing(FULL_MFA_VIEW);
