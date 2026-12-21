@@ -155,6 +155,9 @@ export const TauriEventProvider = ({ children }: PropsWithChildren) => {
             });
           }
         },
+        // `listen` defaults to every target, so without this the hidden window also starts
+        // the flow and a second OpenID sign-in opens.
+        { target: getCurrentWindow().label },
       ),
 
       // Backend asks the full view to open the Configure MFA screen, from either window.
