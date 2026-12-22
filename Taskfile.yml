@@ -58,6 +58,27 @@ tasks:
     dir: new-ui
     cmd: pnpm test {{.CLI_ARGS}}
 
+  audit:
+    desc: Run the Rust, UI and Trivy dependency audits.
+    cmds:
+      - task: audit-rust
+      - task: audit-ui
+      - task: audit-trivy
+
+  audit-rust:
+    desc: Check Rust advisories, licenses, bans and sources with cargo deny.
+    dir: src-tauri
+    cmd: cargo deny --workspace check --hide-inclusion-graph
+
+  audit-ui:
+    desc: Audit new-ui production dependencies with pnpm audit.
+    dir: new-ui
+    cmd: pnpm audit --prod
+
+  audit-trivy:
+    desc: Scan the repo for vulnerable dependencies with Trivy, using the same settings as CI.
+    cmd: trivy fs --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH,MEDIUM --scanners vuln .
+
   query-data:
     desc: Recreate a throwaway sqlite db from migrations and regenerate the sqlx offline query data in src-tauri/.sqlx.
     dir: src-tauri

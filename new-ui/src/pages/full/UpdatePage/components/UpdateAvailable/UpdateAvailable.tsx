@@ -64,7 +64,7 @@ export const UpdateAvailable = ({ info }: Props) => {
       {managed && (
         <p className="note">Updates on this device are managed by your organization.</p>
       )}
-      {isPresent(info.notes) && (
+      {isPresent(info.notes) && info.notes.length > 0 && (
         <>
           <Divider spacing={ThemeSpacing.Xl2} />
           <div className="notes">

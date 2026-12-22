@@ -70,11 +70,6 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    { id = "RUSTSEC-2024-0370", reason = "Unmaintained proc-macro-error dependency" },
-    { id = "RUSTSEC-2024-0436", reason = "Unmaintained netlink dependency" },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6, Tauri v2 plugins (notification, opener, single-instance) still on zbus 5" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6, Tauri v2 plugins (notification, opener, single-instance) still on zbus 5" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6, Tauri v2 plugins (notification, opener, single-instance) still on zbus 5" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained" },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
@@ -103,9 +98,7 @@ allow = [
     "MIT",
     "MPL-2.0",
     "NCSA",
-    "OpenSSL",
     "Unicode-3.0",
-    "Unicode-DFS-2016",               # unicode-ident
     "Zlib",
 ]
 # The confidence threshold for detecting a license from license text.
