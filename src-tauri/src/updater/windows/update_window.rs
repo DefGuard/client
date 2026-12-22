@@ -33,8 +33,8 @@ use crate::{error::Error, events::EventKey};
 mod tests;
 
 pub const UPDATE_WINDOW_ID: &str = "update-progress";
-const WINDOW_WIDTH: f64 = 400.0;
-const WINDOW_HEIGHT: f64 = 360.0;
+const WINDOW_WIDTH: f64 = 360.0;
+const WINDOW_HEIGHT: f64 = 347.0;
 /// Midpoint of the UI's gradient, so nothing white shows before its first paint.
 const BACKGROUND: Color = Color(45, 92, 237, 255);
 const PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
