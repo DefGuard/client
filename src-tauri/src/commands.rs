@@ -1662,6 +1662,7 @@ pub struct AppVersionInfo {
     pub release_notes_url: String,
     pub update_url: String,
     pub summary: Option<String>,
+    pub notes: Option<String>,
     /// Computed locally with the service's rules, so both agree on whether to update.
     #[serde(default)]
     pub update_available: bool,
