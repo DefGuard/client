@@ -3,40 +3,70 @@
   flex-flow: column;
   align-items: stretch;
   justify-content: flex-start;
-  row-gap: var(--spacing-xl);
+  row-gap: var(--spacing-2xl);
 
-  & > .title {
-    font: var(--t-h4);
-    color: var(--fg-white-100);
-  }
+  & > .intro {
+    display: flex;
+    flex-flow: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    row-gap: var(--spacing-xl);
 
-  & > .description {
-    font: var(--t-body-sm-400);
-    color: var(--fg-white-70);
+    & > .banner {
+      max-width: 100%;
+      height: auto;
+      user-select: none;
+    }
 
-    & > .link {
-      padding: 0;
-      margin: 0;
-      border: none;
-      background: none;
-      font: inherit;
-      color: var(--fg-white-100);
-      text-decoration: underline;
-      cursor: pointer;
+    & > .header {
+      display: flex;
+      flex-flow: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      row-gap: var(--spacing-sm);
+
+      & > .title {
+        font: var(--t-h5);
+        color: var(--fg-white-100);
+      }
+
+      & > .description {
+        font: var(--t-body-sm-400);
+        color: var(--fg-white-80);
+
+        & > .link {
+          padding: 0;
+          margin: 0;
+          border: none;
+          background: none;
+          font: inherit;
+          color: var(--fg-white-100);
+          text-decoration: underline;
+          cursor: pointer;
+        }
+      }
     }
   }
 
-  & > .actions {
+  & > .install {
     display: flex;
-    flex-flow: row wrap;
-    align-items: center;
+    flex-flow: column;
+    align-items: stretch;
     justify-content: flex-start;
-    gap: var(--spacing-md) var(--spacing-md);
-  }
+    row-gap: var(--spacing-md);
 
-  & > .note {
-    font: var(--t-body-xs-400);
-    color: var(--fg-white-70);
+    & > .actions {
+      display: flex;
+      flex-flow: row wrap;
+      align-items: center;
+      justify-content: flex-start;
+      gap: var(--spacing-md) var(--spacing-md);
+    }
+
+    & > .note {
+      font: var(--t-body-xs-400);
+      color: var(--fg-white-80);
+    }
   }
 
   & > .notes {
@@ -47,19 +77,45 @@
     row-gap: var(--spacing-sm);
     font: var(--t-body-xs-400);
     color: var(--fg-white-80);
+    overflow-wrap: anywhere;
+
+    p {
+      color: inherit;
+    }
 
     a {
-      color: var(--fg-action);
+      color: var(--fg-white-100);
       text-decoration: underline;
     }
 
-    ul {
+    pre {
+      margin: 0;
+      overflow-x: auto;
+    }
+
+    hr {
+      width: 100%;
+      margin: 0;
+      border: none;
+      border-top: var(--border-1) solid var(--bg-white-10);
+    }
+
+    img {
+      max-width: 100%;
+    }
+
+    ul,
+    ol {
       display: flex;
       flex-flow: column;
       align-items: stretch;
       justify-content: flex-start;
       row-gap: var(--spacing-xs);
       padding-left: var(--spacing-lg);
+    }
+
+    ol {
+      padding-left: var(--spacing-xl);
     }
 
     h1,

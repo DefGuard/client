@@ -2,7 +2,7 @@
   display: flex;
   flex-flow: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
 
   & > .header {
     display: flex;
@@ -12,7 +12,7 @@
     row-gap: var(--spacing-xs);
 
     & > .title {
-      font: var(--t-h5);
+      font: var(--t-body-primary-500);
       color: var(--fg-white-100);
     }
 
@@ -23,8 +23,10 @@
   }
 
   & > .animation {
-    width: 180px;
-    height: 180px;
+    flex: none;
+    width: 175px;
+    height: 175px;
+    margin: var(--spacing-xl) 0 var(--spacing-2xl);
   }
 
   & > .footer {
