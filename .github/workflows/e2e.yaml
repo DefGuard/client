@@ -173,10 +173,10 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
         # --ref: the testing branch whose version of the workflow runs (main in production).
-        # No apply: a dry run; add "-f apply=true" once it works.
+        # apply: changes only the milestones testing allows (APPLY_MILESTONES there).
         run: >-
           gh workflow run e2e-results.yml -R DefGuard/testing --ref gather-test-results
-          -f repo="$REPO" -f branch="$BRANCH" -f run_id="$RUN_ID"
+          -f repo="$REPO" -f branch="$BRANCH" -f run_id="$RUN_ID" -f apply=true
 
   lint-e2e:
     runs-on:
