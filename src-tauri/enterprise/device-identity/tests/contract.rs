@@ -86,25 +86,25 @@ async fn test_created_identity_has_stable_public_enrollment_data() {
             let Identity::Tpm(stored) = &identity else {
                 panic!("expected TPM identity data");
             };
-            assert!(!stored.ek.template.is_empty());
+            assert_ne!(stored.ek.template, [] as [u8; 0]);
             assert_eq!(stored.ek.public, metadata.ek_public);
             assert_eq!(
                 stored.ek.certificate_chain_der,
                 metadata.ek_certificate_chain_der
             );
             match &stored.storage_parent {
-                StorageParent::Transient { template } => assert!(!template.is_empty()),
+                StorageParent::Transient { template } => assert_ne!(template.as_slice(), []),
                 StorageParent::Persistent { handle, name } => {
                     assert_eq!(*handle, 0x8100_0001);
-                    assert!(!name.is_empty());
+                    assert_ne!(name.as_slice(), []);
                 }
             }
-            assert!(!stored.ak.private.is_empty());
-            assert!(!stored.identity_key.private.is_empty());
+            assert_ne!(stored.ak.private, [] as [u8; 0]);
+            assert_ne!(stored.identity_key.private, [] as [u8; 0]);
             assert_eq!(stored.ak.public, metadata.ak_public);
             support::tpm::signing_key(&stored.identity_key.public, false)
                 .expect("identity must be an unrestricted TPM-generated ECDSA P-256/SHA-256 key");
-            assert!(!metadata.ek_public.is_empty());
+            assert_ne!(metadata.ek_public, [] as [u8; 0]);
             support::tpm::signing_key(&metadata.ak_public, true)
                 .expect("AK must be a restricted TPM-generated ECDSA P-256/SHA-256 key");
         }

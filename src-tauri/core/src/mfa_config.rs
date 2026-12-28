@@ -323,8 +323,7 @@ async fn check_response(response: Response, endpoint: &str) -> Result<Response, 
         .as_ref()
         .and_then(|body| body.get("error"))
         .and_then(serde_json::Value::as_str)
-        .map(String::from)
-        .unwrap_or_else(|| format!("HTTP {status}"));
+        .map_or_else(|| format!("HTTP {status}"), String::from);
     match status {
         // a wrong code or FIDO2 assertion, any other 401 is a session Core no longer knows
         StatusCode::UNAUTHORIZED if message == INVALID_CODE_MESSAGE => {

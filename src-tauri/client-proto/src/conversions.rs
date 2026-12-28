@@ -28,7 +28,7 @@ fn truncate_to_network(mut allowed_ip: IpAddrMask) -> IpAddrMask {
 
     // Unreachable via `FromStr`, which rejects an out-of-range cidr, but `IpAddrMask::new` and the
     // public `cidr` field don't. Bail out rather than let `mask()` underflow its shift.
-    if allowed_ip.cidr as u32 > max_cidr {
+    if u32::from(allowed_ip.cidr) > max_cidr {
         debug!("Leaving allowed IP {allowed_ip} unnormalized, its cidr exceeds {max_cidr}");
         return allowed_ip;
     }

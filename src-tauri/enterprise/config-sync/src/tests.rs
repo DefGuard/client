@@ -15,6 +15,7 @@ use defguard_client_core::{
         NoId,
     },
     mfa_contract::MfaContract,
+    proto::client::v1::ServiceLocation,
 };
 use defguard_client_proto::defguard::client_types::{
     DeviceConfig, DeviceConfigResponse, DeviceStatus as ProtoDeviceStatus, InstanceInfo,
@@ -506,7 +507,7 @@ async fn test_update_instance_keeps_single_all_traffic_auto_connect(pool: Sqlite
         auto_connect,
         auto_connect_of(&[("first", true), ("predefined", true)])
     );
-    assert!(disabled.is_empty());
+    assert_eq!(disabled, [] as [String; 0]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -550,7 +551,7 @@ async fn test_update_instance_keeps_auto_connect_beside_predefined_service_locat
         auto_connect,
         auto_connect_of(&[("first", true), ("service", false)])
     );
-    assert!(disabled.is_empty());
+    assert_eq!(disabled, [] as [String; 0]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -945,10 +946,12 @@ async fn test_blocked_device_syncs_no_service_locations(pool: SqlitePool) {
     );
 
     instance.device_status = Some(DeviceStatus::Blocked);
-    assert!(commands::service_locations_to_sync(&pool, &instance)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        commands::service_locations_to_sync(&pool, &instance)
+            .await
+            .unwrap(),
+        [] as [ServiceLocation; 0]
+    );
 }
 
 async fn poll_with_device_status(

@@ -206,6 +206,7 @@ pub struct Stats {
 }
 
 /// Retrieve VPN tunnel statistics from VPNExtension.
+#[must_use]
 pub fn tunnel_stats(id: Id, connection_type: &ConnectionType) -> Option<Stats> {
     let manager = manager_for_key_and_value(
         match connection_type {

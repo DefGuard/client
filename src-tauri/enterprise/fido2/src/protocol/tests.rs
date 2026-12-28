@@ -132,8 +132,7 @@ fn field(entries: &[(CborValue, CborValue)], name: &str) -> CborValue {
     entries
         .iter()
         .find(|(key, _)| key.as_text() == Some(name))
-        .map(|(_, value)| value.clone())
-        .unwrap_or_else(|| panic!("missing {name}"))
+        .map_or_else(|| panic!("missing {name}"), |(_, value)| value.clone())
 }
 
 #[test]
@@ -246,7 +245,7 @@ fn test_credential_is_serialized_the_way_webauthn_parses_it() {
         .unwrap();
     let object = decode_object(&decoded);
     assert_eq!(field(&object, "fmt").as_text(), Some("none"));
-    assert!(field(&object, "attStmt").as_map().unwrap().is_empty());
+    assert_eq!(field(&object, "attStmt").as_map().unwrap().as_slice(), []);
     assert_eq!(field(&object, "authData").as_bytes(), Some(&vec![1, 2, 3]));
 }
 

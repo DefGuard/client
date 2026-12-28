@@ -40,7 +40,7 @@ const INITIAL_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const EXPIRY_GRACE: Duration = Duration::from_secs(5);
 /// Caps an absurd expires_at from Edge so the deadline cannot overflow.
-const MAX_SESSION_WAIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const MAX_SESSION_WAIT: Duration = Duration::from_hours(168);
 
 fn endpoint(proxy_url: &Url, path: &str) -> Result<Url, Error> {
     proxy_url.join(path).map_err(|err| Error::Network {

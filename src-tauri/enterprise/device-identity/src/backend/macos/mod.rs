@@ -33,7 +33,7 @@ fn is_app_attest_supported() -> bool {
 pub(super) async fn create_identity() -> Result<Identity, DeviceIdentityError> {
     wait_for(
         |handler| unsafe {
-            DCAppAttestService::sharedService().generateKeyWithCompletionHandler(handler)
+            DCAppAttestService::sharedService().generateKeyWithCompletionHandler(handler);
         },
         NSString::to_string,
     )
@@ -148,7 +148,7 @@ async fn sign_data(
                 &NSString::from_str(key_id),
                 &NSData::with_bytes(&Sha256::digest(data)),
                 handler,
-            )
+            );
         },
         NSData::to_vec,
     )

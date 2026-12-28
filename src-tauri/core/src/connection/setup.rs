@@ -143,8 +143,7 @@ pub async fn setup_interface_tunnel(
         tunnel
             .allowed_ips
             .as_ref()
-            .map(|ips| ips.split(',').map(str::to_string).collect())
-            .unwrap_or_default()
+            .map_or_default(|ips| ips.split(',').map(str::to_string).collect())
     };
     for allowed_ip in &allowed_ips {
         match IpAddrMask::from_str(allowed_ip.trim()) {
