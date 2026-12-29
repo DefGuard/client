@@ -80,11 +80,11 @@ $grid-breakpoints: (
     @media (min-width: $min) and (max-width: $max) {
       @content;
     }
-  } @else if $max == null {
+  } @else if not $max {
     @include break-up($lower, $breakpoints) {
       @content;
     }
-  } @else if $min == null {
+  } @else if not $min {
     @include break-down($upper, $breakpoints) {
       @content;
     }
@@ -100,11 +100,11 @@ $grid-breakpoints: (
     @media (min-width: $min) and (max-width: $max) {
       @content;
     }
-  } @else if $max == null {
+  } @else if not $max {
     @include break-up($name, $breakpoints) {
       @content;
     }
-  } @else if $min == null {
+  } @else if not $min {
     @include break-down($next, $breakpoints) {
       @content;
     }
