@@ -1,5 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>DefGuard/ci-workflows//renovate/default.json#v1.0.1"],
+  "extends": ["github>DefGuard/ci-workflows//renovate/default.json#v1.0.2"],
   "dependencyDashboardApproval": true
 }
