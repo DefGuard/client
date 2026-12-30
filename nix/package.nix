@@ -90,7 +90,7 @@
     inherit pname version pnpm;
     src = ../.;
     fetcherVersion = 3;
-    hash = "sha256-s9exoyIlT++5TWqDstD21h3YQ1cuDF/0cyZnI/3CZ3A=";
+    hash = "sha256-cQ6ReQfoNNVcw3BMGByK6Ini8O/pgD0BaQ428qzsstY=";
   };
 in
   craneLib.mkCargoDerivation {
