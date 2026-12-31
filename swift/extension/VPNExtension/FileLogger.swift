@@ -138,16 +138,16 @@ final class FileLogger {
 
         do {
             fileHandle = try FileHandle(forWritingTo: logFileURL)
-            fileHandle?.seekToEndOfFile()
+            try fileHandle?.seekToEnd()
 
             let startupMessage =
                 "# VPN Extension Log Started at \(dateFormatter.string(from: Date()))\n"
             if let data = startupMessage.data(using: .utf8) {
-                fileHandle?.write(data)
+                try fileHandle?.write(contentsOf: data)
             }
         } catch {
             internalLogger.error(
-                "Failed to open log file for writing: \(error.localizedDescription)")
+                "Failed to open or write log file: \(error.localizedDescription)")
         }
 
         internalLogger.info("FileLogger initialized at: \(logFileURL.path)")
@@ -203,7 +203,7 @@ final class FileLogger {
 
         do {
             fileHandle = try FileHandle(forWritingTo: logFileURL)
-            fileHandle?.seekToEndOfFile()
+            try fileHandle?.seekToEnd()
         } catch {
             internalLogger.error(
                 "Failed to reopen log file after rotation: \(error.localizedDescription)")
@@ -216,16 +216,19 @@ final class FileLogger {
     ///   - category: Optional category/subsystem
     func log(level: LogLevel, message: String, category: String? = nil) {
         queue.async { [weak self] in
-            guard let self = self, let fileHandle = self.fileHandle else { return }
+            guard let self = self else { return }
 
+            // Rotation replaces fileHandle.
             self.rotateLogFilesIfNeeded()
+            guard let fileHandle = self.fileHandle else { return }
 
             let timestamp = self.dateFormatter.string(from: Date())
             let categoryStr = category.map { "[\($0)] " } ?? ""
             let logLine = "\(timestamp) [\(level.rawValue)] \(categoryStr)\(message)\n"
 
-            if let data = logLine.data(using: .utf8) {
-                fileHandle.write(data)
+            // write(_:) crashes on failure.
+            do {
+                try fileHandle.write(contentsOf: Data(logLine.utf8))
                 self.unflushedCount += 1
 
                 // Flush for important messages or periodically
@@ -234,6 +237,9 @@ final class FileLogger {
                     try? fileHandle.synchronize()
                     self.unflushedCount = 0
                 }
+            } catch {
+                self.internalLogger.error(
+                    "Failed to write to log file: \(error.localizedDescription)")
             }
         }
     }
