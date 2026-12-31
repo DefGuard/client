@@ -76,8 +76,10 @@ final class Log {
 /// This allows the main rust app to read logs from the network extension.
 /// Use the `Log` class instead of this directly for unified logging.
 final class FileLogger {
-    static let shared = FileLogger()
     static let appGroupIdentifier = "group.net.defguard"
+    static let shared = FileLogger(
+        containerURL: FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupIdentifier))
     private let logFileName = "vpn-extension.log"
     private let maxLogFileSize: UInt64 = 5 * 1024 * 1024  // 5 MB
     private let maxBackupFiles = 3
@@ -100,19 +102,8 @@ final class FileLogger {
         subsystem: Bundle.main.bundleIdentifier ?? "net.defguard.VPNExtension",
         category: "FileLogger")
 
-    private init() {
-        setupLogFile()
-    }
-
-    deinit {
-        closeLogFile()
-    }
-
-    private func setupLogFile() {
-        guard
-            let containerURL = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier)
-        else {
+    init(containerURL: URL?) {
+        guard let containerURL = containerURL else {
             internalLogger.error(
                 "Failed to get App Group container URL for \(Self.appGroupIdentifier)")
             return
@@ -137,13 +128,12 @@ final class FileLogger {
         }
 
         do {
-            fileHandle = try FileHandle(forWritingTo: logFileURL)
-            fileHandle?.seekToEndOfFile()
+            try openLogFile(at: logFileURL)
 
             let startupMessage =
                 "# VPN Extension Log Started at \(dateFormatter.string(from: Date()))\n"
             if let data = startupMessage.data(using: .utf8) {
-                fileHandle?.write(data)
+                try fileHandle?.write(contentsOf: data)
             }
         } catch {
             internalLogger.error(
@@ -153,12 +143,16 @@ final class FileLogger {
         internalLogger.info("FileLogger initialized at: \(logFileURL.path)")
     }
 
-    private func closeLogFile() {
-        queue.sync {
-            try? fileHandle?.synchronize()
-            try? fileHandle?.close()
-            fileHandle = nil
-        }
+    deinit {
+        // The last reference may be released on the logging queue itself.
+        try? fileHandle?.synchronize()
+        try? fileHandle?.close()
+    }
+
+    private func openLogFile(at url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        fileHandle = handle
     }
 
     /// Rotate log files if the current one exceeds the maximum size
@@ -202,8 +196,7 @@ final class FileLogger {
         fileManager.createFile(atPath: logFileURL.path, contents: nil, attributes: nil)
 
         do {
-            fileHandle = try FileHandle(forWritingTo: logFileURL)
-            fileHandle?.seekToEndOfFile()
+            try openLogFile(at: logFileURL)
         } catch {
             internalLogger.error(
                 "Failed to reopen log file after rotation: \(error.localizedDescription)")
@@ -216,16 +209,24 @@ final class FileLogger {
     ///   - category: Optional category/subsystem
     func log(level: LogLevel, message: String, category: String? = nil) {
         queue.async { [weak self] in
-            guard let self = self, let fileHandle = self.fileHandle else { return }
+            guard let self = self else { return }
 
+            // Rotation closes the old handle and can fail to open its replacement.
             self.rotateLogFilesIfNeeded()
+            guard let fileHandle = self.fileHandle else { return }
 
             let timestamp = self.dateFormatter.string(from: Date())
             let categoryStr = category.map { "[\($0)] " } ?? ""
             let logLine = "\(timestamp) [\(level.rawValue)] \(categoryStr)\(message)\n"
 
             if let data = logLine.data(using: .utf8) {
-                fileHandle.write(data)
+                do {
+                    try fileHandle.write(contentsOf: data)
+                } catch {
+                    self.internalLogger.error(
+                        "Failed to write VPN extension log: \(error.localizedDescription)")
+                    return
+                }
                 self.unflushedCount += 1
 
                 // Flush for important messages or periodically
