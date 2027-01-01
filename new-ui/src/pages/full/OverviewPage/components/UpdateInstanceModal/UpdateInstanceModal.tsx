@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import z from 'zod';
 import { Button } from '../../../../../shared/components/Button/Button';
@@ -18,6 +19,7 @@ import { Snackbar } from '../../../../../shared/providers/snackbar/snackbar';
 import { enrollmentUpdateInstance } from '../../../../../shared/rust-api/enrollment';
 import { ThemeSpacing } from '../../../../../shared/types';
 import { isPresent } from '../../../../../shared/utils/isPresent';
+import { useEnrollmentStore } from '../../../EnrollmentPage/hooks/useEnrollmentStore';
 
 const modalNameKey = ModalName.UpdateInstance;
 
@@ -59,6 +61,7 @@ const formSchema = z.object({
 type FormFields = z.infer<typeof formSchema>;
 
 const ModalContent = ({ data }: { data: OpenUpdateInstanceModalData }) => {
+  const navigate = useNavigate();
   const defaultValues = useMemo(
     (): FormFields => ({
       url: data.url,
@@ -96,8 +99,14 @@ const ModalContent = ({ data }: { data: OpenUpdateInstanceModalData }) => {
         Snackbar.error('Communication error, contact administrator.');
         return;
       }
-      Snackbar.default('Instance updated.');
       closeModal(modalNameKey);
+      const { session_id, startResponse } = result;
+      if (session_id && startResponse) {
+        useEnrollmentStore.getState().start(startResponse, session_id, undefined);
+        navigate({ to: '/full/enrollment', replace: true });
+        return;
+      }
+      Snackbar.default('Instance updated.');
     },
   });
 

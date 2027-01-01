@@ -114,7 +114,14 @@ export const enrollmentAddInstance = async (
           instanceId: existing.id,
           response: netInfo,
         });
-        return {};
+        if (startResult.user.enrolled) return {};
+        // Re-enrollment was triggered in Core, the wizard needs this session.
+        handOffSession = true;
+        return {
+          startResponse: startResult,
+          session_id: startResult.session_id,
+          deviceExists: true,
+        };
       } catch (e) {
         if (!isDeviceNotFound(e)) throw e;
         await api.deleteInstance(existing.id);
@@ -147,6 +154,7 @@ export const enrollmentUpdateInstance = async (
   values: UpdateInstanceRequest,
 ): Promise<UpdateInstanceResult> => {
   let sessionId: string | undefined;
+  let handOffSession = false;
   try {
     const instances = await getInstances();
     const existing = instances.find((i) => i.id === values.instanceId);
@@ -170,12 +178,14 @@ export const enrollmentUpdateInstance = async (
       instanceId: existing.id,
       response: netInfo,
     });
-    return {};
+    if (startResult.user.enrolled) return {};
+    handOffSession = true;
+    return { startResponse: startResult, session_id: startResult.session_id };
   } catch (e) {
     const parsed = parseEnrollmentError(e);
     return { error: parsed.error, errorKind: parsed.errorKind };
   } finally {
-    if (sessionId) {
+    if (sessionId && !handOffSession) {
       await api.enrollmentFinish(sessionId).catch(() => {});
     }
   }
