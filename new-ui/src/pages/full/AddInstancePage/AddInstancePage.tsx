@@ -69,8 +69,8 @@ export const AddInstancePage = () => {
         return;
       }
 
-      const { session_id, startResponse } = result;
-      if (session_id) {
+      const { session_id, startResponse, deviceExists } = result;
+      if (session_id && !deviceExists) {
         const created = await enrollmentCreateDevice(session_id, value.name.trim());
         if (created.error) {
           void error(`Failed to create device: ${created.error}`);

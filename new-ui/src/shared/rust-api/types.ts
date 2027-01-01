@@ -712,6 +712,8 @@ export type AddInstanceErrorKind = EnrollmentErrorKind | 'name_taken';
 export type AddInstanceResult = {
   startResponse?: EnrollmentStartResult;
   session_id?: string;
+  /** The instance is already saved with its device, do not create another one. */
+  deviceExists?: boolean;
   error?: string;
   errorKind?: AddInstanceErrorKind;
 };
@@ -719,6 +721,8 @@ export type AddInstanceResult = {
 export type UpdateInstanceRequest = { instanceId: number; url: string; token: string };
 
 export type UpdateInstanceResult = {
+  startResponse?: EnrollmentStartResult;
+  session_id?: string;
   error?: string;
   errorKind?: EnrollmentErrorKind;
 };
